@@ -4,14 +4,11 @@ A single-user email client for Windows and the browser. Search across accounts, 
 
 **0.1.0-alpha** · Start with the demo. The installed app defaults to real mail, including delivery and mailbox changes.
 
-![LiteMail showing a fictional inbox and message in light mode](docs/screenshots/light.png)
+| Light theme | Dark theme |
+| --- | --- |
+| [![LiteMail demo inbox in light mode](docs/screenshots/light.png)](docs/screenshots/light.png) | [![LiteMail demo inbox in dark mode](docs/screenshots/dark.png)](docs/screenshots/dark.png) |
 
-<details>
-<summary>View dark mode</summary>
-
-![The same demo inbox in dark mode](docs/screenshots/dark.png)
-
-</details>
+Select either screenshot to view it at full size.
 
 ## Try it without an account
 
