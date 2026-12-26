@@ -63,33 +63,39 @@ export default function Settings({ service, model, close, test }) {
     }
   }
   const account = model.records.find((a) => a.id === id)
+  const microsoft = !test && (account?.provider || provider) === 'microsoft'
+  const pending = useRef(null)
+  useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     dialog.current.showModal()
   }, [])
   async function submit(e) {
     e.preventDefault()
     const form = e.currentTarget
-    const google = e.nativeEvent.submitter?.value === 'google'
+    const action = e.nativeEvent.submitter?.value
+    const oauth = action === 'google' || action === 'microsoft'
     if (
-      google &&
+      oauth &&
       (!form.email.value || !form.elements.namedItem('name').value.trim())
     ) {
       report('Enter your email address and sender name first.')
       return
     }
     const data = Object.fromEntries(new FormData(form))
-    form.secret.value = ''
+    if (form.secret) form.secret.value = ''
     if (form.smtpPassword) form.smtpPassword.value = ''
     wait(true)
     try {
-      await service.api(google ? 'accounts/google' : 'accounts', {
+      pending.current = new AbortController()
+      await service.api(oauth ? 'accounts/' + action : 'accounts', {
+        signal: pending.current.signal,
         method: 'POST',
         body: {
           id: account?.id,
           name: data.name.trim(),
           email: account?.email || data.email.trim(),
           provider: account?.provider || data.provider,
-          secret: google ? '' : data.secret,
+          secret: oauth || microsoft ? '' : data.secret,
           ...(data.incomingHost !== undefined ? readServers(data) : {}),
           enabled: !!data.enabled,
           days: Number(data.days),
@@ -168,6 +174,9 @@ export default function Settings({ service, model, close, test }) {
               disabled={!!account}
             >
               <option value="gmail">Gmail / Google Workspace</option>
+              {!test && (
+                <option value="microsoft">Microsoft 365 / Outlook.com</option>
+              )}
               <option value="yahoo">Yahoo Mail</option>
               {!test && <option value="imap">Other IMAP / SMTP</option>}
               {test && <option value="test">Local test server</option>}
@@ -202,32 +211,56 @@ export default function Settings({ service, model, close, test }) {
               {busy ? 'Connecting…' : 'Sign in with Google'}
             </button>
           )}
-          <label>
-            {(account?.provider || provider) === 'imap'
-              ? 'Incoming password'
-              : 'App password'}
-            <input
-              key={account?.provider || provider}
-              name="secret"
-              type="password"
-              required={!account?.configured}
-              autoComplete="off"
-              placeholder={
-                account?.oauth
-                  ? 'Leave blank to keep Google sign-in'
-                  : account?.configured
-                    ? 'Leave blank to keep the current credential'
-                    : ''
-              }
-            />
-          </label>
-          {!test && (account?.provider || provider) === 'imap' ? (
-            <ServerFields servers={account?.servers} />
+          {microsoft ? (
+            <>
+              <small>
+                Use your Microsoft sign-in address. Sign in on the Windows
+                computer running LiteMail. IMAP and authenticated SMTP must be
+                allowed.
+              </small>
+              <button
+                type="submit"
+                className="primary"
+                value="microsoft"
+                disabled={busy}
+              >
+                {busy
+                  ? 'Connecting…'
+                  : account
+                    ? 'Reconnect Microsoft'
+                    : 'Sign in with Microsoft'}
+              </button>
+            </>
           ) : (
-            <small>
-              For password setup, use a provider-issued app password. Never
-              enter your regular sign-in password.
-            </small>
+            <>
+              <label>
+                {(account?.provider || provider) === 'imap'
+                  ? 'Incoming password'
+                  : 'App password'}
+                <input
+                  key={account?.provider || provider}
+                  name="secret"
+                  type="password"
+                  required={!account?.configured}
+                  autoComplete="off"
+                  placeholder={
+                    account?.oauth
+                      ? 'Leave blank to keep Google sign-in'
+                      : account?.configured
+                        ? 'Leave blank to keep the current credential'
+                        : ''
+                  }
+                />
+              </label>
+              {!test && (account?.provider || provider) === 'imap' ? (
+                <ServerFields servers={account?.servers} />
+              ) : (
+                <small>
+                  For password setup, use a provider-issued app password. Never
+                  enter your regular sign-in password.
+                </small>
+              )}
+            </>
           )}
           <div className="policy">
             <label>
@@ -264,9 +297,11 @@ export default function Settings({ service, model, close, test }) {
             <button type="button" onClick={close}>
               Cancel
             </button>
-            <button disabled={busy} className="primary push">
-              Save account
-            </button>
+            {(!microsoft || account) && (
+              <button disabled={busy} className="primary push">
+                Save account
+              </button>
+            )}
           </div>
         </form>
       </div>

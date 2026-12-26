@@ -188,3 +188,27 @@ reopened.Initialize();
 Check(reopened.Accounts().Contains(custom) && reopened.Accounts().Contains(legacy));
 Check((long)reopened.Value("PRAGMA user_version") == 2);
 Console.WriteLine("Custom login validation, protected storage and legacy account compatibility passed");
+
+using var fixture = new MicrosoftFixture();
+var grant = await MicrosoftLogin.Authorize(MicrosoftFixture.App, MicrosoftFixture.Email, default, fixture.Client(), fixture);
+Check(grant.Personal && !MicrosoftLogin.Matches("other@example.test", MicrosoftFixture.Email));
+var session = new MicrosoftLogin(db, "ms", grant);
+var ms = new Account("ms", MicrosoftFixture.Email, "Outlook", "microsoft", "msal") { Microsoft = session };
+Check(ms.OAuth && ms.SmtpHost == "smtp-mail.outlook.com" && ms.SmtpPort == 587 && ms.ImapHost == "outlook.office365.com");
+Check((ms with { Microsoft = new MicrosoftLogin(db, "ms", grant with { Personal = false }) }).SmtpHost == "smtp.office365.com");
+db.SaveAccount(ms);
+db.SaveAccount(custom);
+Check((long)db.Value("PRAGMA user_version") == 3);
+using var restart = new Store(root, protector);
+restart.Initialize();
+var restored = restart.Accounts().Single(a => a.Id == "ms");
+Check(await restored.Microsoft.Access(default, fixture.Client()) == "renewed" && fixture.Refreshes == 1);
+var protectedCache = (string)restart.Value("SELECT secret FROM accounts WHERE id='ms'");
+Check(!protectedCache.Contains("fixture") && protector.Unprotect(protectedCache) != session.Pack());
+fixture.Revoke = true;
+try { await restored.Microsoft.Access(default, fixture.Client()); throw new Exception("Revocation ignored"); }
+catch (Microsoft.Identity.Client.MsalUiRequiredException) { }
+restart.SaveAccount(restored with { Microsoft = new MicrosoftLogin(restart, "ms", grant) });
+try { restored.Microsoft.Rotate(grant.Cache); throw new Exception("Stale write accepted"); }
+catch (OperationCanceledException) { }
+Console.WriteLine("Microsoft PKCE, protected restart, token renewal, revocation and reconnect passed");

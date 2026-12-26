@@ -491,3 +491,37 @@ test('custom IMAP account submits explicit TLS settings and independent SMTP log
       },
     })
 })
+
+test('Microsoft sign-in hides passwords and keeps failed setup retryable', async ({
+  page,
+}) => {
+  let body
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    if (route.request().url().endsWith('/accounts/microsoft')) {
+      body = route.request().postDataJSON()
+      return route.fulfill({ status: 400, json: { error: 'Consent denied' } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByLabel('Provider').selectOption('microsoft')
+  await expect(dialog.locator('input[type=password]')).toHaveCount(0)
+  await dialog.getByLabel('Email', { exact: true }).fill('user@example.test')
+  await dialog.getByLabel('Sender name').fill('Fixture')
+  const login = dialog.getByRole('button', { name: 'Sign in with Microsoft' })
+  await login.click()
+  await expect(dialog.getByRole('alert')).toHaveText('Consent denied')
+  await expect(login).toBeEnabled()
+  expect(body).toMatchObject({
+    provider: 'microsoft',
+    email: 'user@example.test',
+    secret: '',
+  })
+  expect(body.servers).toBeUndefined()
+})

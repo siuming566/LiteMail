@@ -154,7 +154,14 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
         catch (Exception ex)
         {
             var auth = ex is AuthenticationException or Google.Apis.Auth.OAuth2.Responses.TokenResponseException;
-            status[a.Id] = auth ? "Check sign-in" : "Sync failed · Retrying";
+            auth |= ex is Microsoft.Identity.Client.MsalUiRequiredException or MicrosoftSmtpException;
+            status[a.Id] = ex switch
+            {
+                Microsoft.Identity.Client.MsalUiRequiredException => "Reconnect Microsoft",
+                MicrosoftSmtpException => "Check SMTP AUTH",
+                AuthenticationException when a.Microsoft != null => "Check IMAP access",
+                _ => auth ? "Check sign-in" : "Sync failed · Retrying"
+            };
             Console.Error.WriteLine("Mail sync failed ({0})", ex.GetType().Name);
             var n = failures.AddOrUpdate(a.Id, 1, (_, v) => Math.Min(6, v + 1));
             due.TryUpdate(a.Id, DateTime.UtcNow.AddSeconds(auth ? 900 : 5 << n), DateTime.MaxValue);
@@ -162,7 +169,7 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
         finally { gate.Release(); }
     }
 
-    IResult Configure(Account input)
+    IResult Configure(Account input, MicrosoftLogin.Grant? grant = null)
     {
         lock (editing)
         {
@@ -171,6 +178,16 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
             // A removed preset can be configured again without creating a duplicate.
             if (string.IsNullOrEmpty(input.Id))
                 old = all.SingleOrDefault(a => !a.Enabled && a.Secret.Length == 0 && a.Email == input.Email);
+            if (old == null && !string.IsNullOrEmpty(input.Id)) return Results.BadRequest();
+            var id = old?.Id ?? Guid.NewGuid().ToString();
+            if (input.Provider == "microsoft")
+            {
+                if (!string.IsNullOrEmpty(input.Secret) || (grant == null && old?.Microsoft == null))
+                    return Results.BadRequest(new { error = "Use Sign in with Microsoft." });
+                if (grant != null && old?.Microsoft != null && old.Microsoft.HomeId != grant.HomeId)
+                    return Results.BadRequest(new { error = "Reconnect the original Microsoft account." });
+                input = input with { Secret = "msal", Microsoft = grant == null ? old!.Microsoft : new MicrosoftLogin(store, id, grant) };
+            }
             if (input.Provider == "imap")
             {
                 var resolved = MailCredentials.Resolve(input, old);
@@ -181,17 +198,16 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
             else if (input.Servers != null || input.SmtpPassword != null) return Results.BadRequest();
             var secret = input.Servers != null ? input.Secret :
                 string.IsNullOrWhiteSpace(input.Secret) ? old?.Secret : input.Secret.Trim();
-            if ((old == null && !string.IsNullOrEmpty(input.Id)) ||
-                (old != null && (old.Email != input.Email || old.Provider != input.Provider)) ||
+            if ((old != null && (old.Email != input.Email || old.Provider != input.Provider)) ||
                 (test ? !input.Test || !input.Email.EndsWith("@example.test", StringComparison.OrdinalIgnoreCase)
-                      : input.Provider is not ("gmail" or "yahoo" or "imap")) ||
+                      : input.Provider is not ("gmail" or "yahoo" or "imap" or "microsoft")) ||
                 !MailboxAddress.TryParse(input.Email, out var address) || address.Address != input.Email ||
                 input.Days is < 1 or > 3650 || input.BodyDays < 0 || input.BodyDays > input.Days ||
                 string.IsNullOrWhiteSpace(input.Name) || input.Name.Any(char.IsControl) || string.IsNullOrWhiteSpace(secret))
                 return Results.BadRequest(new { error = "Check account, app password and sync windows." });
             if (all.Any(a => a.Id != old?.Id && a.Email.Equals(input.Email, StringComparison.OrdinalIgnoreCase)))
                 return Results.Conflict(new { error = "This address already exists." });
-            var record = input with { Id = old?.Id ?? Guid.NewGuid().ToString(), Secret = input.Test || input.Servers != null ? secret : secret.Replace(" ", "") };
+            var record = input with { Id = id, Secret = input.Test || input.Servers != null ? secret : secret.Replace(" ", "") };
             if (old?.Servers is { } previous && record.Servers is { } next &&
                 (previous.Incoming != next.Incoming || previous.Sent != next.Sent ||
                  previous.Archive != next.Archive || previous.Trash != next.Trash))
@@ -249,6 +265,25 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
         }));
         api.MapPost("/accounts", (Account input) => input.Provider == "gmail" && input.Secret?.Trim().Replace(" ", "").StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal) == true
             ? Results.BadRequest() : Configure(input));
+        api.MapPost("/accounts/microsoft", async (Account input, CancellationToken ct) =>
+        {
+            if (test || !OperatingSystem.IsWindows() || input.Provider != "microsoft" ||
+                !MailboxAddress.TryParse(input.Email, out var address) || address.Address != input.Email ||
+                input.Servers != null || input.SmtpPassword != null || !string.IsNullOrEmpty(input.Secret))
+                return Results.BadRequest(new { error = "Use the local Windows service and your Microsoft sign-in address." });
+            var file = Path.Combine(data, "config", "microsoft-client-id.txt");
+            if (!File.Exists(file) || !Guid.TryParse((await File.ReadAllTextAsync(file, ct)).Trim(), out var clientId) || clientId == Guid.Empty)
+                return Results.BadRequest(new { error = "Put your Microsoft application (client) ID in config/microsoft-client-id.txt first." });
+            try
+            {
+                var grant = await MicrosoftLogin.Authorize(clientId.ToString(), input.Email, ct);
+                ct.ThrowIfCancellationRequested();
+                return Configure(input, grant);
+            }
+            catch (InvalidDataException) { return Results.BadRequest(new { error = "Choose the matching Microsoft sign-in address, not an alias." }); }
+            catch (OperationCanceledException) { return Results.BadRequest(new { error = "Microsoft sign-in cancelled or timed out." }); }
+            catch { return Results.BadRequest(new { error = "Microsoft sign-in failed. Check registration, mail consent and organization policy." }); }
+        });
         api.MapPost("/accounts/google", async (Account input, CancellationToken ct) =>
         {
             var file = Path.Combine(data, "config", "google-client.json");

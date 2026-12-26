@@ -4,8 +4,9 @@ using System.Text.Json;
 record Account(string Id, string Email, string Name, string Provider, string Secret,
     int Days = 365, int BodyDays = 90, bool Enabled = true, Servers? Servers = null, string? SmtpPassword = null)
 {
-    public string Pack() => Provider == "imap"
-        ? JsonSerializer.Serialize(new MailCredentials(Secret, Servers!, SmtpPassword)) : Secret;
+    internal MicrosoftLogin? Microsoft { get; init; }
+    public string Pack() => Microsoft?.Pack() ?? (Provider == "imap"
+        ? JsonSerializer.Serialize(new MailCredentials(Secret, Servers!, SmtpPassword)) : Secret);
 
     public Account Restore(string value)
     {
@@ -15,17 +16,34 @@ record Account(string Id, string Email, string Name, string Provider, string Sec
     }
 
     public bool Test => Provider == "test";
-    public string ImapHost => Servers?.Incoming.Host ?? (Test ? TestHost : Provider == "gmail" ? "imap.gmail.com" : "imap.mail.yahoo.com");
-    public string SmtpHost => Servers?.Outgoing.Host ?? (Test ? TestHost : Provider == "gmail" ? "smtp.gmail.com" : "smtp.mail.yahoo.com");
+    public string ImapHost => Provider switch
+    {
+        "microsoft" => "outlook.office365.com",
+        "gmail" => "imap.gmail.com",
+        "imap" => Servers!.Incoming.Host,
+        "test" => TestHost,
+        _ => "imap.mail.yahoo.com"
+    };
+    public string SmtpHost => Provider switch
+    {
+        "microsoft" => Microsoft!.Personal ? "smtp-mail.outlook.com" : "smtp.office365.com",
+        "gmail" => "smtp.gmail.com",
+        "imap" => Servers!.Outgoing.Host,
+        "test" => TestHost,
+        _ => "smtp.mail.yahoo.com"
+    };
     static string TestHost => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true"
         ? "greenmail" : "127.0.0.1";
     public int ImapPort => Servers?.Incoming.Port ?? (Test ? 3143 : 993);
-    public int SmtpPort => Servers?.Outgoing.Port ?? (Test ? 3025 : 465);
-    public bool OAuth => Provider == "gmail" && Secret.StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal);
+    public int SmtpPort => Microsoft != null ? 587 : Servers?.Outgoing.Port ?? (Test ? 3025 : 465);
+    public bool OAuth => Microsoft != null || Provider == "gmail" && Secret.StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal);
     public async Task AuthenticateAsync(MailService client, CancellationToken ct)
     {
         if (OAuth)
-            await client.AuthenticateAsync(new MailKit.Security.SaslMechanismOAuth2(Email, await GoogleLogin.Access(this, ct)), ct);
+        {
+            var token = await (Microsoft?.Access(ct) ?? GoogleLogin.Access(this, ct));
+            await client.AuthenticateAsync(new MailKit.Security.SaslMechanismOAuth2(Email, token), ct);
+        }
         else
         {
             var smtp = client is MailKit.Net.Smtp.SmtpClient;

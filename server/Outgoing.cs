@@ -188,8 +188,15 @@ sealed class Outgoing(Store store)
             {
                 ct.ThrowIfCancellationRequested();
                 using var smtp = new SmtpClient { Timeout = 30000 };
-                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, a.Test ? SecureSocketOptions.None : a.Servers?.Outgoing.Mode() ?? SecureSocketOptions.SslOnConnect, ct);
-                await a.AuthenticateAsync(smtp, ct);
+                var security = a.Test ? SecureSocketOptions.None :
+                    a.Microsoft != null ? SecureSocketOptions.StartTls :
+                    a.Servers?.Outgoing.Mode() ?? SecureSocketOptions.SslOnConnect;
+                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, security, ct);
+                try { await a.AuthenticateAsync(smtp, ct); }
+                catch (MailKit.Security.AuthenticationException) when (a.Microsoft != null)
+                {
+                    throw new MicrosoftSmtpException();
+                }
                 State(mail.Id, "submitting");
                 try { await smtp.SendAsync(msg, msg.From.Mailboxes.Single(), recipients, ct); }
                 catch (SmtpCommandException) { State(mail.Id, "failed"); continue; }

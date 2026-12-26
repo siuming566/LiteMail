@@ -81,6 +81,11 @@ sealed partial class Imap(Account account)
             if (map.ContainsKey(name)) return;
             var folder = selectable.FirstOrDefault(f => f.Attributes.HasFlag(attribute))
                 ?? selectable.FirstOrDefault(f => f.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (folder == null && account.Microsoft != null)
+            {
+                var alias = name switch { "Sent" => "Sent Items", "Trash" => "Deleted Items", _ => null };
+                folder = selectable.FirstOrDefault(f => f.FullName.Equals(alias, StringComparison.OrdinalIgnoreCase));
+            }
             if (folder == null) return;
             map.Add(name, folder);
             selectable.Remove(folder);

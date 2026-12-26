@@ -32,6 +32,14 @@ foreach ($pass in 1..2) {
         }
         $post = @{Uri=$url; Headers=$headers; Method='Post'; ContentType='application/json'}
         if ($pass -eq 1) {
+            $ms = @{ provider='microsoft'; email='outlook@example.test'; name='Test'; enabled=$false; secret='injected' }
+            $response = Invoke-WebRequest @post -Body ($ms | ConvertTo-Json) -SkipHttpErrorCheck
+            if ($response.StatusCode -ne 400) { throw 'Microsoft password accepted' }
+            $ms.secret = ''
+            $response = Invoke-WebRequest "$url/microsoft" -Method Post -Headers $headers -ContentType 'application/json' -Body ($ms | ConvertTo-Json) -SkipHttpErrorCheck
+            if ($response.StatusCode -ne 400 -or $response.Content -notmatch 'microsoft-client-id.txt') {
+                throw 'Missing Microsoft client ID was not explained'
+            }
             $fixture.id = (Invoke-RestMethod @post -Body ($fixture | ConvertTo-Json -Depth 6)).id
         }
         $result = Invoke-WebRequest $url -Headers $headers

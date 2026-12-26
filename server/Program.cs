@@ -140,7 +140,7 @@ if (mode == "service")
     var store = app.Services.GetRequiredService<Store>();
     store.Initialize();
     if (store.Accounts().Any(a => a.Test != test)) throw new InvalidOperationException("Use separate test and provider stores.");
-    if (!test && store.Accounts().Any(a => a.Provider is not ("gmail" or "yahoo" or "imap")))
+    if (!test && store.Accounts().Any(a => a.Provider is not ("gmail" or "yahoo" or "imap" or "microsoft")))
         throw new InvalidOperationException("Unsupported mail provider. Use a separate data directory.");
     // Optional first-run identities are private data. No connections until credentials are entered.
     var setup = Path.Combine(data, "config", "accounts.json");
