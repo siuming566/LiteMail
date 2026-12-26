@@ -444,3 +444,50 @@ test('image attachments appear inline with attachment controls', async ({ page }
   await expect(page.getByTitle('Save As · poster.png')).toBeVisible()
   await expect(page.locator('img.inline-attachment')).toHaveCount(1)
 })
+
+test('custom IMAP account submits explicit TLS settings and independent SMTP login', async ({
+  page,
+}) => {
+  let saved
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    if (route.request().method() === 'POST') {
+      saved = route.request().postDataJSON()
+      return route.fulfill({ json: { id: 'fixture' } })
+    }
+    return route.fulfill({
+      json: route.request().url().includes('/messages') ? { messages: [] } : [],
+    })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Provider').selectOption('imap')
+  await dialog.getByLabel('Email', { exact: true }).fill('reader@example.test')
+  await dialog.getByLabel('Sender name').fill('Fixture')
+  await dialog.getByLabel('Incoming password').fill('synthetic')
+  await dialog.getByLabel('Host').first().fill('in.example.test')
+  await dialog.getByLabel('Host').last().fill('out.example.test')
+  await dialog.getByLabel('Username').last().fill('sender')
+  await dialog.getByLabel('Use a different SMTP password').check()
+  await dialog.getByLabel('SMTP password', { exact: true }).fill('other')
+  await dialog.getByText('Folder mapping').click()
+  await dialog.getByLabel('Sent', { exact: true }).fill('Sent Items')
+  await dialog.getByText('Save account').click()
+  await expect
+    .poll(() => saved)
+    .toMatchObject({
+      provider: 'imap',
+      smtpPassword: 'other',
+      servers: {
+        incoming: { port: 993, security: 'tls' },
+        outgoing: { port: 587, security: 'starttls', username: 'sender' },
+        separate: true,
+        sent: 'Sent Items',
+      },
+    })
+})

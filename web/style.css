@@ -983,3 +983,20 @@ blockquote {
 .delivery-list :is([data-state='failed'], [data-state='uncertain']) {
   color: light-dark(#a22624, #ffa7a7);
 }
+.mail-server {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+}
+.mail-server label {
+  display: block;
+  margin-top: 6px;
+  min-width: 0;
+}
+.mail-server .policy label {
+  flex: 1;
+}
+.mail-server summary {
+  cursor: pointer;
+}

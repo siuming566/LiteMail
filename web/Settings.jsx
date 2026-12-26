@@ -1,3 +1,4 @@
+import ServerFields, { readServers } from './ServerFields'
 import React, { useEffect, useState, useRef } from 'react'
 import { AiForm, CloseSettings } from './AiSettings'
 
@@ -78,6 +79,7 @@ export default function Settings({ service, model, close, test }) {
     }
     const data = Object.fromEntries(new FormData(form))
     form.secret.value = ''
+    if (form.smtpPassword) form.smtpPassword.value = ''
     wait(true)
     try {
       await service.api(google ? 'accounts/google' : 'accounts', {
@@ -88,6 +90,7 @@ export default function Settings({ service, model, close, test }) {
           email: account?.email || data.email.trim(),
           provider: account?.provider || data.provider,
           secret: google ? '' : data.secret,
+          ...(data.incomingHost !== undefined ? readServers(data) : {}),
           enabled: !!data.enabled,
           days: Number(data.days),
           bodyDays: Number(data.bodyDays),
@@ -166,6 +169,7 @@ export default function Settings({ service, model, close, test }) {
             >
               <option value="gmail">Gmail / Google Workspace</option>
               <option value="yahoo">Yahoo Mail</option>
+              {!test && <option value="imap">Other IMAP / SMTP</option>}
               {test && <option value="test">Local test server</option>}
             </select>
           </label>
@@ -199,8 +203,11 @@ export default function Settings({ service, model, close, test }) {
             </button>
           )}
           <label>
-            App password
+            {(account?.provider || provider) === 'imap'
+              ? 'Incoming password'
+              : 'App password'}
             <input
+              key={account?.provider || provider}
               name="secret"
               type="password"
               required={!account?.configured}
@@ -214,9 +221,14 @@ export default function Settings({ service, model, close, test }) {
               }
             />
           </label>
-          <small>
-            For password setup, use a provider-issued app password. Never enter your regular sign-in password.
-          </small>
+          {!test && (account?.provider || provider) === 'imap' ? (
+            <ServerFields servers={account?.servers} />
+          ) : (
+            <small>
+              For password setup, use a provider-issued app password. Never
+              enter your regular sign-in password.
+            </small>
+          )}
           <div className="policy">
             <label>
               Header days

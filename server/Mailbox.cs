@@ -171,19 +171,47 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
             // A removed preset can be configured again without creating a duplicate.
             if (string.IsNullOrEmpty(input.Id))
                 old = all.SingleOrDefault(a => !a.Enabled && a.Secret.Length == 0 && a.Email == input.Email);
-            var secret = string.IsNullOrWhiteSpace(input.Secret) ? old?.Secret : input.Secret.Trim();
+            if (input.Provider == "imap")
+            {
+                var resolved = MailCredentials.Resolve(input, old);
+                if (resolved == null)
+                    return Results.BadRequest(new { error = "Check servers and folders. Re-enter passwords when changing connection settings." });
+                input = resolved;
+            }
+            else if (input.Servers != null || input.SmtpPassword != null) return Results.BadRequest();
+            var secret = input.Servers != null ? input.Secret :
+                string.IsNullOrWhiteSpace(input.Secret) ? old?.Secret : input.Secret.Trim();
             if ((old == null && !string.IsNullOrEmpty(input.Id)) ||
                 (old != null && (old.Email != input.Email || old.Provider != input.Provider)) ||
                 (test ? !input.Test || !input.Email.EndsWith("@example.test", StringComparison.OrdinalIgnoreCase)
-                      : input.Provider is not ("gmail" or "yahoo")) ||
+                      : input.Provider is not ("gmail" or "yahoo" or "imap")) ||
                 !MailboxAddress.TryParse(input.Email, out var address) || address.Address != input.Email ||
                 input.Days is < 1 or > 3650 || input.BodyDays < 0 || input.BodyDays > input.Days ||
                 string.IsNullOrWhiteSpace(input.Name) || input.Name.Any(char.IsControl) || string.IsNullOrWhiteSpace(secret))
                 return Results.BadRequest(new { error = "Check account, app password and sync windows." });
             if (all.Any(a => a.Id != old?.Id && a.Email.Equals(input.Email, StringComparison.OrdinalIgnoreCase)))
                 return Results.Conflict(new { error = "This address already exists." });
-            var record = input with { Id = old?.Id ?? Guid.NewGuid().ToString(), Secret = input.Test ? secret : secret.Replace(" ", "") };
-            store.SaveAccount(record);
+            var record = input with { Id = old?.Id ?? Guid.NewGuid().ToString(), Secret = input.Test || input.Servers != null ? secret : secret.Replace(" ", "") };
+            if (old?.Servers is { } previous && record.Servers is { } next &&
+                (previous.Incoming != next.Incoming || previous.Sent != next.Sent ||
+                 previous.Archive != next.Archive || previous.Trash != next.Trash))
+            {
+                // UIDs and validity numbers can overlap between different mailboxes.
+                var gate = Gate(record.Id);
+                if (!gate.Wait(0)) return Results.Conflict(new { error = "Sync in progress. Disconnect before changing mailbox settings." });
+                try
+                {
+                    store.Atomic(() =>
+                    {
+                        store.Exec("DELETE FROM messages WHERE account=@0 AND uid>0", record.Id);
+                        store.Exec("UPDATE accounts SET folders='[]' WHERE id=@0", record.Id);
+                        store.SaveAccount(record);
+                    });
+                    inboxes.TryRemove(record.Id, out _);
+                }
+                finally { gate.Release(); }
+            }
+            else store.SaveAccount(record);
             status[record.Id] = record.Enabled ? "Waiting" : "Disconnected";
             Refresh(record.Id);
             return Results.Ok(new { record.Id });
@@ -212,13 +240,14 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
             a.Enabled,
             a.Days,
             a.BodyDays,
+            a.Servers,
             configured = a.Secret.Length > 0,
             a.OAuth,
             status = status.GetValueOrDefault(a.Id, "Waiting"),
             folders = store.Folders(a.Id),
             unread = store.Value("SELECT count(*) FROM messages WHERE account=@0 AND folder='Inbox' AND unread", a.Id)
         }));
-        api.MapPost("/accounts", (Account input) => input.Secret?.Trim().Replace(" ", "").StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal) == true
+        api.MapPost("/accounts", (Account input) => input.Provider == "gmail" && input.Secret?.Trim().Replace(" ", "").StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal) == true
             ? Results.BadRequest() : Configure(input));
         api.MapPost("/accounts/google", async (Account input, CancellationToken ct) =>
         {

@@ -88,8 +88,11 @@ if (mode == "service")
         token = File.ReadAllText(path).Trim();
     }
     if (token.Length < 32) throw new InvalidOperationException("Use a random token of at least 32 characters.");
+    var keyDirectory = Directory.CreateDirectory(Path.Combine(data, "config", "keys"));
+    if (!OperatingSystem.IsWindows())
+        File.SetUnixFileMode(keyDirectory.FullName, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     var keys = builder.Services.AddDataProtection().SetApplicationName("LiteMail")
-        .PersistKeysToFileSystem(Directory.CreateDirectory(Path.Combine(data, "config", "keys")));
+        .PersistKeysToFileSystem(keyDirectory);
     if (OperatingSystem.IsWindows()) keys.ProtectKeysWithDpapi();
     builder.Services.AddSingleton(sp => new Store(data, sp.GetRequiredService<IDataProtectionProvider>().CreateProtector("Accounts.v1")));
     builder.Services.AddSingleton<Outgoing>();
@@ -137,7 +140,7 @@ if (mode == "service")
     var store = app.Services.GetRequiredService<Store>();
     store.Initialize();
     if (store.Accounts().Any(a => a.Test != test)) throw new InvalidOperationException("Use separate test and provider stores.");
-    if (!test && store.Accounts().Any(a => a.Provider is not ("gmail" or "yahoo")))
+    if (!test && store.Accounts().Any(a => a.Provider is not ("gmail" or "yahoo" or "imap")))
         throw new InvalidOperationException("Unsupported mail provider. Use a separate data directory.");
     // Optional first-run identities are private data. No connections until credentials are entered.
     var setup = Path.Combine(data, "config", "accounts.json");

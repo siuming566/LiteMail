@@ -18,7 +18,7 @@ sealed class Store(string root, IDataProtector protector) : IDisposable
         db.Open();
         Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;");
         var version = Convert.ToInt32(Value("PRAGMA user_version"));
-        if (version > 1) throw new InvalidOperationException("Newer LiteMail database. Upgrade this server.");
+        if (version > 2) throw new InvalidOperationException("Newer LiteMail database. Upgrade this server.");
         if (version == 0) Atomic(() => Exec("""
             CREATE TABLE accounts(id TEXT PRIMARY KEY, email TEXT UNIQUE COLLATE NOCASE, name TEXT, provider TEXT,
                 secret TEXT, days INTEGER, bodyDays INTEGER, enabled INTEGER, folders TEXT DEFAULT '[]');
@@ -79,14 +79,19 @@ sealed class Store(string root, IDataProtector protector) : IDisposable
     }
     public List<Account> Accounts() => Query("SELECT * FROM accounts ORDER BY rowid", r =>
         new Account(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
-            protector.Unprotect(r.GetString(4)), r.GetInt32(5), r.GetInt32(6), r.GetBoolean(7)));
+            "", r.GetInt32(5), r.GetInt32(6), r.GetBoolean(7)).Restore(protector.Unprotect(r.GetString(4))));
 
     public string[] Folders(string id) => JsonSerializer.Deserialize<string[]>(
         (string?)Value("SELECT folders FROM accounts WHERE id=@0", id) ?? "[]")!;
-    public void SaveAccount(Account a) => Exec("""
-        INSERT INTO accounts(id,email,name,provider,secret,days,bodyDays,enabled) VALUES(@0,@1,@2,@3,@4,@5,@6,@7)
-        ON CONFLICT(id) DO UPDATE SET provider=@3,name=@2,secret=@4,days=@5,bodyDays=@6,enabled=@7
-        """, a.Id, a.Email, a.Name, a.Provider, protector.Protect(a.Secret), a.Days, a.BodyDays, a.Enabled);
+    public void SaveAccount(Account a)
+    {
+        // Older builds must not mistake a custom login for a Yahoo password.
+        if (a.Provider == "imap") Exec("PRAGMA user_version=2");
+        Exec("""
+            INSERT INTO accounts(id,email,name,provider,secret,days,bodyDays,enabled) VALUES(@0,@1,@2,@3,@4,@5,@6,@7)
+            ON CONFLICT(id) DO UPDATE SET provider=@3,name=@2,secret=@4,days=@5,bodyDays=@6,enabled=@7
+            """, a.Id, a.Email, a.Name, a.Provider, protector.Protect(a.Pack()), a.Days, a.BodyDays, a.Enabled);
+    }
 
     public Mail? Find(string id) => Query("SELECT summary,detail FROM messages WHERE id=@0", r =>
     {

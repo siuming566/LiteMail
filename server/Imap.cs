@@ -16,7 +16,7 @@ sealed partial class Imap(Account account)
         try
         {
             await client.ConnectAsync(account.ImapHost, account.ImapPort,
-                account.Test ? SecureSocketOptions.None : SecureSocketOptions.SslOnConnect, ct);
+                account.Test ? SecureSocketOptions.None : account.Servers?.Incoming.Mode() ?? SecureSocketOptions.SslOnConnect, ct);
             await account.AuthenticateAsync(client, ct);
             return client;
         }
@@ -58,14 +58,27 @@ sealed partial class Imap(Account account)
         }
     }
 
-    static async Task<Dictionary<string, IMailFolder>> Map(ImapClient client, CancellationToken ct)
+    async Task<Dictionary<string, IMailFolder>> Map(ImapClient client, CancellationToken ct)
     {
         var all = await client.GetFoldersAsync(client.PersonalNamespaces[0], false, ct);
         var selectable = all.Where(f => (f.Attributes & (FolderAttributes.NonExistent | FolderAttributes.NoSelect)) == 0).ToList();
         var map = new Dictionary<string, IMailFolder> { ["Inbox"] = client.Inbox };
         selectable.RemoveAll(f => f.FullName == client.Inbox.FullName);
+        var overrides = new Dictionary<string, string?>
+        {
+            ["Sent"] = account.Servers?.Sent, ["Trash"] = account.Servers?.Trash, ["Archive"] = account.Servers?.Archive
+        };
+        foreach (var (name, path) in overrides)
+        {
+            if (string.IsNullOrEmpty(path)) continue;
+            var folder = selectable.FirstOrDefault(f => f.FullName == path)
+                ?? throw new InvalidOperationException("Check custom folder mapping.");
+            map.Add(name, folder);
+            selectable.Remove(folder);
+        }
         void Take(string name, FolderAttributes attribute)
         {
+            if (map.ContainsKey(name)) return;
             var folder = selectable.FirstOrDefault(f => f.Attributes.HasFlag(attribute))
                 ?? selectable.FirstOrDefault(f => f.FullName.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (folder == null) return;
@@ -101,7 +114,7 @@ sealed partial class Imap(Account account)
         await root.CreateAsync(folder, true, ct);
     }
 
-    static async Task<IMailFolder> CustomFolder(ImapClient client, string name, CancellationToken ct)
+    async Task<IMailFolder> CustomFolder(ImapClient client, string name, CancellationToken ct)
     {
         if (Reserved.Contains(name, StringComparer.OrdinalIgnoreCase)) throw new InvalidOperationException();
         var folder = (await Map(client, ct))[name];

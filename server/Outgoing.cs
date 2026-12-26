@@ -183,19 +183,20 @@ sealed class Outgoing(Store store)
                 }
                 msg.Body = mixed;
             }
+            var saveSent = a.Test || a.Servers?.SaveSent == true;
             if (state == "queued")
             {
                 ct.ThrowIfCancellationRequested();
                 using var smtp = new SmtpClient { Timeout = 30000 };
-                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, a.Test ? SecureSocketOptions.None : SecureSocketOptions.SslOnConnect, ct);
+                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, a.Test ? SecureSocketOptions.None : a.Servers?.Outgoing.Mode() ?? SecureSocketOptions.SslOnConnect, ct);
                 await a.AuthenticateAsync(smtp, ct);
                 State(mail.Id, "submitting");
                 try { await smtp.SendAsync(msg, msg.From.Mailboxes.Single(), recipients, ct); }
                 catch (SmtpCommandException) { State(mail.Id, "failed"); continue; }
                 catch { State(mail.Id, "uncertain"); throw; }
-                State(mail.Id, a.Test ? "sent-copy-pending" : "accepted");
+                State(mail.Id, saveSent ? "sent-copy-pending" : "accepted");
             }
-            if (a.Test)
+            if (saveSent || state == "sent-copy-pending")
             {
                 await new Imap(a).Append(msg, ct);
                 State(mail.Id, "accepted");

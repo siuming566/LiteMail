@@ -31,7 +31,7 @@ Open [the demo](http://127.0.0.1:5173/?demo). Pick one of five fictional account
 | --- | --- |
 | [Windows desktop](docs/guide.md#windows) | Native notifications, attachment drag and drop, and a local service |
 | [Standalone](docs/guide.md#standalone) or [Docker](docs/guide.md#docker) | Browser UI with a private data directory and access key |
-| [Provider setup](docs/guide.md#mail-service-preview) | Gmail, Google Workspace and Yahoo. Provider policies may limit sign-in. |
+| [Provider setup](docs/guide.md#mail-service-preview) | Gmail, Google Workspace, Yahoo and custom IMAP/SMTP. Provider policies may limit sign-in. |
 
 Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts and quoted mail to Codex when you submit an instruction. Use a test mailbox while evaluating the alpha.
 

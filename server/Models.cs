@@ -2,21 +2,37 @@ using MailKit;
 using System.Text.Json;
 
 record Account(string Id, string Email, string Name, string Provider, string Secret,
-    int Days = 365, int BodyDays = 90, bool Enabled = true)
+    int Days = 365, int BodyDays = 90, bool Enabled = true, Servers? Servers = null, string? SmtpPassword = null)
 {
+    public string Pack() => Provider == "imap"
+        ? JsonSerializer.Serialize(new MailCredentials(Secret, Servers!, SmtpPassword)) : Secret;
+
+    public Account Restore(string value)
+    {
+        if (Provider != "imap") return this with { Secret = value };
+        var login = JsonSerializer.Deserialize<MailCredentials>(value)!;
+        return this with { Secret = login.Password, Servers = login.Servers, SmtpPassword = login.SmtpPassword };
+    }
+
     public bool Test => Provider == "test";
-    public string ImapHost => Test ? TestHost : Provider == "gmail" ? "imap.gmail.com" : "imap.mail.yahoo.com";
-    public string SmtpHost => Test ? TestHost : Provider == "gmail" ? "smtp.gmail.com" : "smtp.mail.yahoo.com";
+    public string ImapHost => Servers?.Incoming.Host ?? (Test ? TestHost : Provider == "gmail" ? "imap.gmail.com" : "imap.mail.yahoo.com");
+    public string SmtpHost => Servers?.Outgoing.Host ?? (Test ? TestHost : Provider == "gmail" ? "smtp.gmail.com" : "smtp.mail.yahoo.com");
     static string TestHost => Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true"
         ? "greenmail" : "127.0.0.1";
-    public int ImapPort => Test ? 3143 : 993;
-    public int SmtpPort => Test ? 3025 : 465;
+    public int ImapPort => Servers?.Incoming.Port ?? (Test ? 3143 : 993);
+    public int SmtpPort => Servers?.Outgoing.Port ?? (Test ? 3025 : 465);
     public bool OAuth => Provider == "gmail" && Secret.StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal);
     public async Task AuthenticateAsync(MailService client, CancellationToken ct)
     {
         if (OAuth)
             await client.AuthenticateAsync(new MailKit.Security.SaslMechanismOAuth2(Email, await GoogleLogin.Access(this, ct)), ct);
-        else await client.AuthenticateAsync(Email, Secret, ct);
+        else
+        {
+            var smtp = client is MailKit.Net.Smtp.SmtpClient;
+            var user = smtp ? Servers?.Outgoing.Username : Servers?.Incoming.Username;
+            await client.AuthenticateAsync(string.IsNullOrEmpty(user) ? Email : user,
+                smtp ? SmtpPassword ?? Secret : Secret, ct);
+        }
     }
 }
 
