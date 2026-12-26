@@ -22,7 +22,7 @@
     <Compile Include="../tests/Native*.cs" Condition="'$(SmokeTest)' == 'true'" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" Condition="'$(SmokeTest)' == 'true'" />
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3537.50" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <Content Include="../web/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="RequireWebBuild" BeforeTargets="PrepareForBuild" Condition="!Exists('../web/dist/index.html')">
