@@ -1,5 +1,52 @@
 import { test, expect } from '@playwright/test'
 
+test('account sync statuses use their sidebar colors', async ({ page }) => {
+  const accounts = [
+    {
+      id: 'work',
+      email: 'work@example.test',
+      provider: 'gmail',
+      enabled: true,
+      status: 'Synced',
+    },
+    {
+      id: 'personal',
+      email: 'personal@gmail.com',
+      provider: 'gmail',
+      enabled: true,
+      status: 'Syncing',
+    },
+    { id: 'yahoo', email: 'mail@yahoo.com', provider: 'yahoo', enabled: false },
+  ].map((account) => ({ ...account, folders: [], unread: 0 }))
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/accounts')) return route.fulfill({ json: accounts })
+    if (path.endsWith('/messages'))
+      return route.fulfill({ json: { messages: [] } })
+    if (path.endsWith('/outbox')) return route.fulfill({ json: [] })
+    return route.abort()
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const statuses = page.locator('footer .account-status')
+  await expect(statuses).toHaveText(['Synced', 'Syncing', 'Disconnected'])
+  for (const theme of ['light', 'dark']) {
+    for (let i = 0; i < accounts.length; i++) {
+      const color = await page
+        .locator('aside .account .section')
+        .nth(i)
+        .evaluate((el) => getComputedStyle(el).color)
+      await expect(statuses.nth(i)).toHaveCSS('color', color)
+      await expect(statuses.nth(i)).toHaveAttribute('title', accounts[i].email)
+    }
+    if (theme === 'light') await page.getByTitle('Use dark theme').click()
+  }
+})
+
 test('service login, protected reply and durable save acknowledgement', async ({
   page,
 }) => {

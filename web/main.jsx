@@ -1098,9 +1098,20 @@ function App({ initial, service, records = [], test }) {
                     ? 'Service unavailable · Retrying'
                     : q
                       ? 'All mailboxes'
-                      : remote.records
-                          .map((r) => (r.enabled ? r.status : 'Disconnected'))
-                          .join(' · ') || 'Add an account in Settings')}
+                      : remote.records.length
+                        ? remote.records.map((r, i) => (
+                            <React.Fragment key={r.id}>
+                              {i > 0 && ' · '}
+                              <span
+                                className="account-status"
+                                data-accent={accountAccent(i)}
+                                title={accounts[i]}
+                              >
+                                {r.enabled ? r.status : 'Disconnected'}
+                              </span>
+                            </React.Fragment>
+                          ))
+                        : 'Add an account in Settings')}
           </small>
         </footer>
         {render(

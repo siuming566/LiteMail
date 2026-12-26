@@ -745,6 +745,9 @@ blockquote {
   margin-left: 1em;
 }
 
+.account-status {
+  color: var(--accent);
+}
 [data-accent='sky'] {
   --accent: #65c4ff;
 }
