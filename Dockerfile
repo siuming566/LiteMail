@@ -13,7 +13,7 @@ COPY server/ server/
 COPY --from=web /build/web/dist/ web/dist/
 RUN dotnet publish server -c Release --no-restore -o /out -p:DebugType=None
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY --from=build /out/ ./
 RUN mkdir -p /data && chown "$APP_UID" /data
