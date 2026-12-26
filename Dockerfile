@@ -5,7 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ web/
 RUN npm run build
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /build
 COPY server/LiteMail.Server.csproj server/
 RUN dotnet restore server
