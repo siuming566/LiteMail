@@ -1,0 +1,1169 @@
+import { useTheme } from './useTheme.js'
+import React, { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { get, set } from 'idb-keyval'
+import {
+  Sun,
+  Moon,
+  Search,
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  Reply,
+  ReplyAll,
+  Forward,
+  Trash2,
+  Archive,
+  Folder,
+  RefreshCw,
+  Sparkle,
+  Settings,
+  Inbox,
+  Flag,
+  FileText,
+  Send,
+  Star,
+  Ellipsis,
+  Paperclip,
+  CircleCheck,
+  ArrowLeft,
+  X,
+  Menu,
+} from 'lucide-react'
+import {
+  accounts as samples,
+  folders,
+  address as demoAddress,
+  sample,
+} from './sample'
+import { Login, Mailbox, useService } from './Mailbox'
+import AccountSettings from './Settings'
+import { splitAddresses } from './Recipients'
+import { Panes, ContextMenu } from './Panes'
+import { useComposeWindows } from './ComposeWindows'
+import Attachment, { InlineImage } from './Attachment'
+import { SaveAll } from './AttachmentExport'
+import { Body } from './MessageBody'
+import Drop from './Drop'
+import './style.css'
+
+document.documentElement.dataset.theme =
+  localStorage.getItem('theme') || 'light'
+
+const icons = {
+  Inbox,
+  Sent: Send,
+  Drafts: FileText,
+  Flagged: Flag,
+  Archive,
+  Trash: Trash2,
+}
+const day = (date) => new Date(date).toDateString()
+const time = (date) =>
+  new Date(date).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+const recipient = (m) => ['Sent', 'Drafts'].includes(m.folder)
+const sender = (m) => (recipient(m) ? m.to || 'No recipient' : m.name)
+const title = (m) => m.subject || '(No subject)'
+function MessagePreview({ row }) {
+  const text =
+    row.preview ?? row.body?.replace(/[\s\u200B\uFEFF]+/g, ' ').trim()
+  return text ? (
+    <bdi className="preview" dir="auto">
+      {text}
+    </bdi>
+  ) : null
+}
+
+function AddressRow({ label, value, self }) {
+  const [expanded, setExpanded] = useState(false)
+  const addresses = splitAddresses(value)
+  if (!addresses.length) return null
+  const limit = 3
+  const visible = expanded ? addresses : addresses.slice(0, limit)
+  return (
+    <div className="address-row">
+      <span>{label}</span>
+      <div role="list" aria-label={label}>
+        {visible.map((email, i) => (
+          <bdi
+            role="listitem"
+            key={i}
+            className={
+              email.toLowerCase() === self?.toLowerCase() ? 'self' : ''
+            }
+          >
+            {email}
+          </bdi>
+        ))}
+        {addresses.length > limit && (
+          <button
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? 'Show less'
+              : '+' + (addresses.length - limit) + ' more'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const sorts = ['By date', 'Oldest first', 'By sender']
+function restoreView(records) {
+  try {
+    const saved = JSON.parse(localStorage.getItem('mailView'))
+    if (!saved) return {}
+    const account = records.findIndex((r) => r.id === saved.account)
+    const choices =
+      account < 0
+        ? ['Inbox', 'Flagged', 'Drafts', 'Sent']
+        : [...folders, ...(records[account].folders || [])]
+    return {
+      ...saved,
+      account,
+      folder: choices.includes(saved.folder) ? saved.folder : 'Inbox',
+    }
+  } catch {
+    return {}
+  }
+}
+
+function App({ initial, service, records = [], test }) {
+  const [dark, toggleTheme] = useTheme()
+  const [data, change] = useState(initial)
+  const [settings, configure] = useState(
+    !!service &&
+      (!records.length || records.every((r) => r.configured === false)),
+  )
+  const [saved] = useState(() => (service ? restoreView(records) : {}))
+  const [account, choose] = useState(saved.account ?? -1),
+    [folder, open] = useState(saved.folder ?? 'Inbox')
+  const [expanded, expand] = useState(() =>
+      saved.expanded ? records.map((r) => !!saved.expanded[r.id]) : [true],
+    ),
+    [fav, favourites] = useState(saved.fav !== false)
+  const keepUnread = useRef(null)
+  const [selected, setSelected] = useState([])
+  const anchor = useRef(null)
+  const [id, select] = useState(null),
+    [query, search] = useState(''),
+    [unread, filter] = useState(saved.unread === true)
+  const [sort, order] = useState(
+      sorts.includes(saved.sort) ? saved.sort : sorts[0],
+    ),
+    [collapsed, collapse] = useState([])
+  const { write, render } = useComposeWindows(flash)
+  const [context, menu] = useState(null)
+  const [notice, notify] = useState(''),
+    [error, fail] = useState(false),
+    [pane, view] = useState('list')
+  const input = useRef(),
+    timer = useRef()
+  const q = query.trim().toLowerCase()
+  const remote = useService(
+    service,
+    records,
+    { account, folder, q, unread, sort },
+    id,
+  )
+  const identity = service
+    ? remote.identity
+    : { accounts: samples, address: demoAddress }
+  const { accounts, address, accountId } = identity
+  function accountAccent(i) {
+    if (
+      remote.records[i]?.provider?.startsWith('yahoo') ||
+      /yahoo/i.test(accounts[i])
+    )
+      return 'violet'
+    return /@gmail\.com$|gmail personal/i.test(accounts[i]) ? 'mint' : 'sky'
+  }
+  useEffect(() => {
+    if (!service) return
+    localStorage.setItem(
+      'mailView',
+      JSON.stringify({
+        account: remote.records[account]?.id,
+        folder,
+        fav,
+        unread,
+        sort,
+        expanded: Object.fromEntries(
+          remote.records.map((r, i) => [r.id, !!expanded[i]]),
+        ),
+      }),
+    )
+  }, [service, remote.records, account, folder, fav, unread, sort, expanded])
+  const messages = service ? remote.messages : data.messages
+  const visible = service
+    ? messages
+    : messages
+        .filter((m) => {
+          if (unread && !m.unread) return false
+          if (q)
+            return [
+              m.name,
+              m.from,
+              m.to,
+              m.subject,
+              m.body,
+              m.cc,
+              m.bcc,
+              ...m.files.map((f) => f.name),
+            ]
+              .join(' ')
+              .toLowerCase()
+              .includes(q)
+          if (account !== -1 && m.account !== account) return false
+          return folder === 'Flagged'
+            ? m.flagged && m.folder !== 'Trash'
+            : m.folder === folder
+        })
+        .sort((a, b) =>
+          sort === 'By sender'
+            ? sender(a).localeCompare(sender(b))
+            : sort === 'Oldest first'
+              ? a.date - b.date
+              : b.date - a.date,
+        )
+  const current = service
+    ? remote.current
+    : visible.find((m) => m.id === id) || visible[0]
+  const ready = service ? remote.ready : !!current
+  const draft = service && current?.folder === 'Drafts'
+  const count = service
+    ? remote.count
+    : (i) =>
+        messages.filter(
+          (m) =>
+            m.unread && m.folder === 'Inbox' && (i === -1 || m.account === i),
+        ).length
+  const unreadTotal = count(-1)
+  useEffect(() => {
+    window.chrome?.webview?.postMessage('unread:' + unreadTotal)
+  }, [unreadTotal])
+  const heading = q
+    ? 'Search results'
+    : account === -1 && folder === 'Inbox'
+      ? 'All inboxes'
+      : folder
+  const allFolders = (i) => [
+    ...folders,
+    ...(service ? remote.records[i]?.folders || [] : data.custom[i]),
+  ]
+  function flash(text) {
+    notify(text)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => notify(''), 3000)
+  }
+  useEffect(() => {
+    if (service) return
+    set('mail', data)
+      .then(() => fail(false))
+      .catch(() => fail(true))
+  }, [data])
+  function focusSearch() {
+    input.current.focus()
+    input.current.select()
+  }
+  useEffect(() => {
+    function key(e) {
+      if (document.querySelector('dialog[open]')) return
+      if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        focusSearch()
+      }
+      if (e.key === 'Escape') {
+        search('')
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [])
+  function go(i, f) {
+    choose(i)
+    open(f)
+    select(null)
+    setSelected([])
+    anchor.current = null
+    search('')
+    filter(false)
+    collapse([])
+    view('list')
+  }
+  async function command(path, body, msg, method = 'POST') {
+    try {
+      await service.api(path, { method, body })
+      remote.refresh()
+      if (msg) flash(msg)
+    } catch (e) {
+      flash(e.message || 'Mailbox action failed')
+    }
+  }
+  function patch(m, fields) {
+    if (service)
+      return command(
+        'messages/' + encodeURIComponent(m.id),
+        fields,
+        fields.unread === false ? '' : 'Mailbox updated',
+        'PATCH',
+      )
+    change((old) => ({
+      ...old,
+      messages: old.messages.map((row) =>
+        row.id === m.id ? { ...row, ...fields } : row,
+      ),
+    }))
+  }
+  function move(f) {
+    patch(current, { folder: f })
+    if (!service) flash('Moved to ' + f)
+    view('list')
+  }
+  function newFolder(i) {
+    if (!accounts.length) return configure(true)
+    const name = prompt('New folder in ' + accounts[i])?.trim()
+    if (!name) return
+    if (
+      [...allFolders(i), 'Flagged'].some(
+        (f) => f.toLowerCase() === name.toLowerCase(),
+      )
+    )
+      return flash('Folder already exists')
+    if (service)
+      return command(
+        'folders',
+        { account: accountId(i), folder: name },
+        'Created ' + name,
+      )
+    change({
+      ...data,
+      custom: data.custom.map((list, j) => (i === j ? [...list, name] : list)),
+    })
+    expand({ ...expanded, [i]: true })
+    flash('Created ' + name)
+  }
+  function start(mode, from = account) {
+    if (!accounts.length) return configure(true)
+    const m = current
+    if (mode === 'Draft') return write(m)
+    if (!mode)
+      return write({
+        account: Math.max(0, from),
+        to: '',
+        subject: '',
+        files: [],
+      })
+    const forward = mode === 'Forward'
+    const {
+      name,
+      from: senderAddress,
+      to,
+      cc,
+      date,
+      subject,
+      html,
+      body,
+      quote,
+      account: originalAccount,
+    } = m
+    const target = forward ? '' : recipient(m) ? m.to : m.replyTo || m.from
+    const exclude = new Set(
+      [...accounts.map((_, i) => address(i)), ...splitAddresses(target)].map(
+        (s) => s.toLowerCase(),
+      ),
+    )
+    const others = splitAddresses([to, cc].join(',')).filter(
+      (s) => !exclude.has(s.toLowerCase()),
+    )
+    write({
+      account: m.account,
+      to: target,
+      cc:
+        mode === 'Reply all'
+          ? service
+            ? [...new Set(others)].join(', ')
+            : m.cc || ''
+          : '',
+      quote: {
+        id: m.id,
+        name,
+        from: senderAddress,
+        to,
+        cc,
+        date,
+        subject,
+        html,
+        body,
+        quote,
+        account: service ? accountId(originalAccount) : originalAccount,
+        messageId: forward ? undefined : m.messageId,
+        references: forward ? undefined : m.references,
+      },
+      subject:
+        (forward ? 'Fwd: ' : 'Re: ') +
+        title(m).replace(forward ? /^Fwd: /i : /^Re: /i, ''),
+      files: forward ? m.files : [],
+    })
+  }
+  async function save(next, action) {
+    if (service) {
+      const send = next.folder === 'Sent'
+      const receipt = await service.save(
+        { ...next, account: accountId(next.account) },
+        action === 'discard' ? 'discard' : send ? 'send' : 'save',
+      )
+      remote.refresh()
+      if (action === 'finish') {
+        if (!send) {
+          go(-1, 'Drafts')
+          select(next.id)
+        }
+        flash(send ? 'Queued · See Settings for status' : 'Draft saved')
+      }
+      return receipt
+    }
+    // Keep file reads in the mailbox window after the composer closes.
+    if (next.files) next = { ...next, files: structuredClone(next.files) }
+    change((old) => {
+      const rest = old.messages.filter((m) => m.id !== next.id)
+      return {
+        ...old,
+        messages: action === 'discard' ? rest : [next, ...rest],
+      }
+    })
+    if (action !== 'finish') return
+    go(-1, next.folder)
+    select(next.id)
+    flash(
+      next.folder === 'Sent'
+        ? 'Saved in Sent · No email delivered'
+        : 'Draft saved locally',
+    )
+  }
+  // Count only time when the loaded message is actually visible in the reader.
+  useEffect(() => {
+    if (!ready || !current?.unread || current.folder === 'Drafts' || keepUnread.current === current.id) return
+    let timer
+    function schedule() {
+      clearTimeout(timer)
+      const reader = document.querySelector('article')
+      if (document.visibilityState !== 'visible' || !reader?.getClientRects().length) return
+      timer = setTimeout(() => patch(current, { unread: false }), 2000)
+    }
+    schedule()
+    document.addEventListener('visibilitychange', schedule)
+    window.addEventListener('resize', schedule)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', schedule)
+      window.removeEventListener('resize', schedule)
+    }
+  }, [current?.id, current?.unread, current?.folder, ready, pane])
+  const read = () => {
+    if (!current.unread) keepUnread.current = current.id
+    patch(current, { unread: !current.unread })
+  }
+  const flag = () => patch(current, { flagged: !current.flagged })
+  const edit = draft
+    ? []
+    : [
+        [current?.unread ? 'Mark as read' : 'Mark as unread', current && read],
+        [current?.flagged ? 'Remove flag' : 'Flag message', current && flag],
+      ]
+  const actions = ['Reply', 'Reply all', 'Forward'].map((s) => [
+    s,
+    ready && !draft ? () => start(s) : undefined,
+  ])
+  const sync = async () => {
+    if (service) return command('sync', undefined, 'Sync requested')
+    try {
+      const saved = await get('mail')
+      if (saved && !error) change(saved)
+      flash('Local mailbox refreshed')
+    } catch {
+      fail(true)
+    }
+  }
+  function contextAt(e, row, i, custom) {
+    e.preventDefault()
+    e.stopPropagation()
+    let ids = selected
+    if (row && !ids.includes(row.id)) {
+      ids = [row.id]
+      setSelected(ids)
+      anchor.current = row.id
+      select(row.id)
+    }
+    menu({ x: e.clientX, y: e.clientY, account: i, custom, ids })
+  }
+  function contextItems() {
+    const i = context.account
+    const custom = context.custom
+    if (custom) {
+      const request = { account: accountId(i), folder: custom }
+      return [
+        [
+          'Rename folder',
+          () => {
+            const newName = prompt('Rename folder', custom)?.trim()
+            if (newName && newName !== custom)
+              command('folders', { ...request, newName }, 'Folder renamed')
+          },
+        ],
+        [
+          'Delete empty folder',
+          () => {
+            if (
+              confirm('Delete empty folder “' + custom + '” from this account?')
+            )
+              command('folders', { ...request, delete: true }, 'Folder deleted')
+          },
+        ],
+      ]
+    }
+    if (i !== undefined)
+      return [
+        ['New mail', () => start(null, i)],
+        ['Open inbox', () => go(i, 'Inbox')],
+        ['New folder', () => newFolder(Math.max(0, i))],
+      ]
+    const targets = visible.filter(
+      (row) => context.ids?.includes(row.id) && row.folder !== 'Drafts',
+    )
+    if (targets.length) {
+      const apply = (fields) => {
+        if (fields.unread === true && targets.some((row) => row.id === current?.id))
+          keepUnread.current = current.id
+        targets.forEach((row) => patch(row, fields))
+      }
+      const markRead = targets.some((row) => row.unread)
+      const setFlag = targets.some((row) => !row.flagged)
+      const common = allFolders(targets[0].account).filter(
+        (f) =>
+          !['Sent', 'Drafts'].includes(f) &&
+          targets.every((row) => allFolders(row.account).includes(f)),
+      )
+      return [
+        ...(targets.length === 1 ? actions : []),
+        [
+          markRead ? 'Mark as read' : 'Mark as unread',
+          () => apply({ unread: !markRead }),
+        ],
+        [
+          setFlag ? 'Flag message' : 'Remove flag',
+          () => apply({ flagged: setFlag }),
+        ],
+        ...common
+          .filter((f) => targets.some((row) => row.folder !== f))
+          .map((f) => [
+            f === 'Trash'
+              ? 'Delete'
+              : f === 'Archive'
+                ? 'Archive'
+                : 'Move to ' + f,
+            () => {
+              apply({ folder: f })
+              setSelected([])
+              view('list')
+            },
+          ]),
+      ]
+    }
+    if (!current) return [['New mail', () => start()]]
+    if (draft) return [['Edit draft', ready && (() => write(current))]]
+    return [
+      ...(current.folder === 'Drafts'
+        ? [['Edit draft', () => write(current)]]
+        : actions),
+      ...edit,
+      ...allFolders(current.account)
+        .filter((f) => !['Sent', 'Drafts', current.folder].includes(f))
+        .map((f) => [
+          f === 'Trash'
+            ? 'Delete'
+            : f === 'Archive'
+              ? 'Archive'
+              : 'Move to ' + f,
+          () => move(f),
+        ]),
+    ]
+  }
+  function nav(i, f) {
+    const Icon = Object.hasOwn(icons, f) ? icons[f] : Folder
+    return (
+      <button
+        key={f}
+        onContextMenu={(e) =>
+          contextAt(e, null, i, service && !Object.hasOwn(icons, f) && f)
+        }
+        className={!q && account === i && folder === f ? 'selected' : ''}
+        onClick={() => go(i, f)}
+      >
+        <Icon data-folder={f} />
+        <span>{i === -1 && f === 'Inbox' ? 'All inboxes' : f}</span>
+        {f === 'Inbox' && count(i) > 0 && <b>{count(i)}</b>}
+      </button>
+    )
+  }
+  const groups = Object.groupBy(visible, (m) =>
+    sort === 'By sender'
+      ? 'Messages'
+      : day(m.date) === day(Date.now())
+        ? 'Today'
+        : day(m.date),
+  )
+  const m = current
+  const [appearance, setAppearance] = useState({})
+  const [newsletter, setNewsletter] = useState(null)
+  const readerDark =
+    appearance.id === m?.id
+      ? (appearance.dark ?? dark)
+      : dark && newsletter !== m?.id
+  useEffect(() => {
+    window.chrome?.webview?.postMessage(dark ? 'theme:dark' : 'theme:light')
+    setAppearance({})
+  }, [dark])
+  return (
+    <Mailbox.Provider value={{ ...identity, dark }}>
+      <main className={pane}>
+        <header className="title">
+          <svg className="logo" viewBox="0 0 36 29" aria-hidden="true">
+            <path
+              d="M0 4 18 17 36 4"
+              fill="none"
+              stroke="white"
+              strokeWidth="2.5"
+            />
+          </svg>
+          <strong>LiteMail</strong>
+          <div className="search">
+            <Search />
+            <input
+              ref={input}
+              placeholder="Search all mailboxes"
+              value={query}
+              onChange={(e) => {
+                search(e.target.value)
+                select(null)
+                collapse([])
+                view('list')
+              }}
+            />
+            {query ? (
+              <button title="Clear search" onClick={() => search('')}>
+                <X />
+              </button>
+            ) : (
+              <small>Ctrl+K</small>
+            )}
+          </div>
+          <small className="push">
+            {!service ? 'Local sample' : test ? 'Test server' : ''}
+          </small>
+          <button
+            title={dark ? 'Use light theme' : 'Use dark theme'}
+            onClick={toggleTheme}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+        </header>
+
+        <div className="tools">
+          <button
+            className="mobile"
+            title="Folders"
+            onClick={() => view(pane === 'folders' ? 'list' : 'folders')}
+          >
+            <Menu />
+          </button>
+          <div className="split">
+            <button onClick={() => start()}>
+              <Plus />
+              New mail
+            </button>
+            <Drop
+              label="Choose sending mailbox"
+              disabled={!accounts.length}
+              items={accounts.map((name, i) => [name, () => start(null, i)])}
+            >
+              <ChevronDown />
+            </Drop>
+          </div>
+          <i />
+          {actions.map(([label, fn], i) => {
+            const Icon = [Reply, ReplyAll, Forward][i]
+            return (
+              <button key={label} title={label} disabled={!fn} onClick={fn}>
+                <Icon />
+                <span>{label}</span>
+              </button>
+            )
+          })}
+          <i />
+          <button
+            disabled={!m || draft || m.folder === 'Trash'}
+            title="Delete"
+            onClick={() => move('Trash')}
+          >
+            <Trash2 />
+            <span>Delete</span>
+          </button>
+          <button
+            disabled={!m || m.folder === 'Archive' || m.folder === 'Drafts'}
+            title="Archive"
+            onClick={() => move('Archive')}
+          >
+            <Archive />
+            <span>Archive</span>
+          </button>
+          <Drop
+            label="Move"
+            disabled={!m || draft}
+            items={
+              m
+                ? allFolders(m.account)
+                    .filter((f) => f !== m.folder && f !== 'Drafts')
+                    .map((f) => [f, () => move(f)])
+                : []
+            }
+          >
+            <Folder />
+            <span>Move</span>
+            <ChevronDown />
+          </Drop>
+          <i />
+          <button title="Refresh local mail" onClick={sync}>
+            <RefreshCw className="sync-icon" />
+            <span>Sync</span>
+          </button>
+          <i />
+          <button
+            className="placeholder"
+            disabled
+            title="AI · Coming later"
+            aria-label="AI"
+          >
+            <Sparkle />
+            <span>AI</span>
+          </button>
+          <button
+            className={service ? '' : 'placeholder'}
+            disabled={!service}
+            title={service ? 'Settings' : 'Settings · Coming later'}
+            onClick={() => configure(true)}
+            aria-label="Settings"
+          >
+            <Settings />
+          </button>
+        </div>
+        <Panes>
+          <aside>
+            <button className="section" onClick={() => favourites(!fav)}>
+              {fav ? <ChevronDown /> : <ChevronRight />}Favourites
+            </button>
+            {fav &&
+              ['Inbox', 'Flagged', 'Drafts', 'Sent'].map((f) => nav(-1, f))}
+            {accounts.map((a, i) => (
+              <div
+                className="account"
+                data-accent={accountAccent(i)}
+                key={service ? accountId(i) : a}
+                title={remote.records[i]?.status}
+                onContextMenu={(e) => contextAt(e, null, i)}
+              >
+                <button
+                  className="section"
+                  aria-expanded={!!expanded[i]}
+                  onClick={() => expand({ ...expanded, [i]: !expanded[i] })}
+                >
+                  {expanded[i] ? <ChevronDown /> : <ChevronRight />}
+                  <span>{a}</span>
+                </button>
+                {expanded[i] && (
+                  <div className="sub">
+                    {allFolders(i).map((f) => nav(i, f))}
+                    <button
+                      onClick={() => newFolder(i)}
+                    >
+                      <Plus />
+                      New folder
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </aside>
+          <section className="messages">
+            <div className="filters">
+              <h2>{heading}</h2>
+              <div>
+                <button
+                  className={!unread ? 'active' : ''}
+                  onClick={() => filter(false)}
+                >
+                  All
+                </button>
+                <button
+                  className={unread ? 'active' : ''}
+                  onClick={() => filter(true)}
+                >
+                  Unread
+                </button>
+                <Drop
+                  label="Sort messages"
+                  items={sorts.map((s) => [s, () => order(s)])}
+                >
+                  {sort}
+                  <ChevronDown />
+                </Drop>
+              </div>
+            </div>
+            {service && (remote.online.status || remote.online.label) && (
+              <div className="discovery">
+                <small role="status">{remote.online.status}</small>
+                {remote.online.label && (
+                  <button onClick={remote.online.load}>
+                    {remote.online.label}
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="rows">
+              {Object.entries(groups).map(([label, rows]) => (
+                <div key={label}>
+                  <button
+                    className="group"
+                    onClick={() =>
+                      collapse(
+                        collapsed.includes(label)
+                          ? collapsed.filter((g) => g !== label)
+                          : [...collapsed, label],
+                      )
+                    }
+                  >
+                    {collapsed.includes(label) ? (
+                      <ChevronRight />
+                    ) : (
+                      <ChevronDown />
+                    )}
+                    {label}
+                  </button>
+                  {!collapsed.includes(label) &&
+                    rows.map((row) => (
+                      <button
+                        onContextMenu={(e) => contextAt(e, row)}
+                        className={
+                          'row ' +
+                          ((
+                            selected.length
+                              ? selected.includes(row.id)
+                              : row.id === m?.id
+                          )
+                            ? 'selected'
+                            : '')
+                        }
+                        key={row.id}
+                        onClick={(e) => {
+                          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                            if (e.shiftKey && anchor.current) {
+                              const a = visible.findIndex(
+                                (item) => item.id === anchor.current,
+                              )
+                              const b = visible.findIndex(
+                                (item) => item.id === row.id,
+                              )
+                              if (a >= 0)
+                                setSelected(
+                                  visible
+                                    .slice(Math.min(a, b), Math.max(a, b) + 1)
+                                    .map((item) => item.id),
+                                )
+                            } else {
+                              setSelected((old) =>
+                                old.includes(row.id)
+                                  ? old.filter((id) => id !== row.id)
+                                  : [...old, row.id],
+                              )
+                              anchor.current = row.id
+                            }
+                            return
+                          }
+                          setSelected([row.id])
+                          anchor.current = row.id
+                          keepUnread.current = null
+                          select(row.id)
+                          view('reader')
+                          if (row.folder === 'Drafts') {
+                            if (!service) write(row)
+                            else if (ready && row.id === m.id) write(m)
+                          }
+                        }}
+                      >
+                        <span className={row.unread ? 'dot' : ''} />
+                        <strong>{sender(row)}</strong>
+                        <small>
+                          {day(row.date) === day(Date.now())
+                            ? time(row.date)
+                            : new Date(row.date).toLocaleDateString('en-GB', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })}
+                        </small>
+                        <span>{title(row)}</span>
+                        <div>
+                          {row.flagged && <Star fill="gold" />}
+                          {row.files.length > 0 && <Paperclip />}
+                        </div>
+                        <MessagePreview row={row} />
+                      </button>
+                    ))}
+                </div>
+              ))}
+              {!m && (
+                <p className="empty">
+                  {service && remote.loading
+                    ? remote.failed
+                      ? 'Service unavailable'
+                      : 'Loading…'
+                    : q
+                      ? 'No matching mail'
+                      : 'No messages here'}
+                </p>
+              )}
+            </div>
+            {service && (remote.offset > 0 || remote.more) && (
+              <div className="page">
+                <button
+                  disabled={!remote.offset}
+                  onClick={() => remote.page(remote.offset - 50)}
+                >
+                  Previous
+                </button>
+                {remote.offset / 50 + 1}
+                <button
+                  disabled={!remote.more}
+                  onClick={() => remote.page(remote.offset + 50)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </section>
+          <article
+            key={m?.id}
+            onContextMenu={(e) => {
+              if (!window.getSelection()?.toString()) contextAt(e, m)
+            }}
+          >
+            <button className="mobile" onClick={() => view('list')}>
+              <ArrowLeft />
+              Messages
+            </button>
+            {m && !ready ? (
+              <p>
+                {remote.detailError
+                  ? 'Could not open message. Try Sync.'
+                  : 'Loading…'}
+              </p>
+            ) : m ? (
+              <>
+                <div className="subject">
+                  <h1>{title(m)}</h1>
+                  {!draft && (
+                    <button
+                      title={
+                        readerDark
+                          ? 'Show original message colors'
+                          : 'Use dark message colors'
+                      }
+                      onClick={() =>
+                        setAppearance({ id: m.id, dark: !readerDark })
+                      }
+                    >
+                      {readerDark ? <Sun /> : <Moon />}
+                    </button>
+                  )}
+                  {!draft && (
+                    <>
+                      <button title={edit[1][0]} onClick={flag}>
+                        <Star fill={m.flagged ? 'gold' : 'none'} />
+                      </button>
+                      <button title="Reply" onClick={() => start('Reply')}>
+                        <Reply />
+                      </button>
+                      <button title="Forward" onClick={() => start('Forward')}>
+                        <Forward />
+                      </button>
+                      <Drop label="More" items={[...edit, ...actions]}>
+                        <Ellipsis />
+                      </Drop>
+                    </>
+                  )}
+                </div>
+                <div className="person" data-accent={accountAccent(m.account)}>
+                  <div className="avatar">{m.name?.[0]}</div>
+                  <strong title={m.from}>
+                    {m.name || m.from}
+                    {m.name && m.from && m.name !== m.from && (
+                      <span className="sender-email"> &lt;{m.from}&gt;</span>
+                    )}
+                  </strong>
+                  <small
+                    className="push"
+                    title={new Date(m.date).toLocaleString()}
+                  >
+                    {new Date(m.date).toLocaleString('en-GB', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}
+                  </small>
+                  <div className="address-lines">
+                    <AddressRow
+                      label="To"
+                      value={
+                        !service && m.to === address(m.account)
+                          ? 'Taylor'
+                          : m.to
+                      }
+                      self={address(m.account)}
+                    />
+                    <AddressRow
+                      label="Cc"
+                      value={m.cc}
+                      self={address(m.account)}
+                    />
+                    {recipient(m) && (
+                      <AddressRow
+                        label="Bcc"
+                        value={m.bcc}
+                        self={address(m.account)}
+                      />
+                    )}
+                  </div>
+                </div>
+                {m.folder === 'Drafts' && (
+                  <button className="primary" onClick={() => start('Draft')}>
+                    Edit draft
+                  </button>
+                )}
+                <div
+                  className={
+                    'body ' + (readerDark ? 'dark-paper' : 'light-paper')
+                  }
+                >
+                  <Body
+                    message={m}
+                    reader
+                    dark={readerDark}
+                    onLayout={(complex) => setNewsletter(complex ? m.id : null)}
+                  />
+                </div>
+                {m.files.map((file, i) => (
+                  <InlineImage key={i} file={file} />
+                ))}
+                {m.files.length > 0 && (
+                  <SaveAll files={m.files} flash={flash} />
+                )}
+                {m.files.map((file, i) => (
+                  <Attachment key={i} file={file} flash={flash} />
+                ))}
+              </>
+            ) : (
+              <p className="empty">No message selected</p>
+            )}
+          </article>
+        </Panes>
+        <footer>
+          <small>
+            {service ? accounts.length + ' accounts' : '5 sample accounts'}
+            <span className="unread-count">{count(-1)} unread</span>
+          </small>
+          <small className="push">
+            <CircleCheck
+              className={!error && !remote.failed ? 'sync-icon' : ''}
+            />
+            {error
+              ? 'Storage failed · Changes in memory only'
+              : notice ||
+                (!service
+                  ? 'Local mailbox'
+                  : remote.failed
+                    ? 'Service unavailable · Retrying'
+                    : q
+                      ? 'All mailboxes'
+                      : remote.records
+                          .map((r) => (r.enabled ? r.status : 'Disconnected'))
+                          .join(' · ') || 'Add an account in Settings')}
+          </small>
+        </footer>
+        {render(
+          save,
+          Object.fromEntries(
+            messages
+              .filter((m) => m.name !== 'Me')
+              .map((m) => [m.from, m.name]),
+          ),
+          error,
+        )}
+        {context && (
+          <ContextMenu
+            position={context}
+            close={() => menu(null)}
+            items={contextItems()}
+          />
+        )}
+        {settings && (
+          <AccountSettings
+            service={service}
+            model={remote}
+            close={() => configure(false)}
+            test={test}
+          />
+        )}
+      </main>
+    </Mailbox.Provider>
+  )
+}
+const root = createRoot(document.getElementById('root'))
+async function boot() {
+  const mode = new URLSearchParams(location.search)
+  const demo =
+    import.meta.env.DEV || location.origin === 'https://litemail.example'
+  const health =
+    mode.has('demo') ||
+    (demo && !mode.has('service') && !window.liteMailService)
+      ? { mode: 'demo' }
+      : await fetch('/health', { cache: 'no-store' }).then((r) => r.json())
+  if (
+    health.mode === 'service' ||
+    mode.has('service') ||
+    window.liteMailService
+  )
+    return root.render(
+      <Login
+        connect={(service, records) =>
+          root.render(
+            <App service={service} records={records} test={health.test} />,
+          )
+        }
+      />,
+    )
+  if (health.mode !== 'demo') throw new Error()
+  const saved = await get('mail').catch(() => null)
+  root.render(<App initial={saved || sample()} />)
+}
+boot().catch(() =>
+  root.render(
+    <p>
+      LiteMail service unavailable.{' '}
+      <button onClick={() => location.reload()}>Retry</button>
+    </p>,
+  ),
+)

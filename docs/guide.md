@@ -1,0 +1,131 @@
+# LiteMail
+
+LiteMail is a single-user mail client with a React interface, Windows desktop host and a shared ASP.NET Core service for standalone and Docker deployments. The demo starts with five fictional accounts. It runs locally without credentials.
+
+**Mail service mode is the default.** Send queues real SMTP mail and mailbox actions affect the provider. Explicit demo mode changes only local browser data. The two modes do not share drafts or messages.
+
+## Outgoing mail
+
+Settings → Outgoing mail shows unresolved messages first. Accepted messages keep only the latest 100 status records for up to seven days. LiteMail removes local outgoing bodies and attachments after acceptance and any required Sent copy. Older accepted records are cleaned up on startup using their stored update times. Clear completed removes all accepted records without changing Sent.
+
+Failed and uncertain messages retain their contents until dismissed or resolved. Check Sent before resolving an uncertain delivery. Neither action resends mail.
+
+## AI Assist
+
+In service mode, use **Ctrl+K** in the composer. Enter inserts a new line and **Ctrl+Enter** applies the instruction. Escape cancels. Ctrl+Z reverses a completed AI edit across all six fields and Ctrl+Y reapplies it. Check recipients and content before sending.
+
+Use **Settings → AI Assist** or the gear beside the prompt to save model, effort and conversation defaults locally. The composer dropdowns override them for the open draft. The expand button switches between five and twelve lines and remembers your choice. Models and effort levels come from the service user's Codex cache. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
+
+Install Codex CLI and sign in with `codex login` as the user running the mail service. The service runs `codex exec` on that machine. Set `LITEMAIL_CODEX` to the native executable path if needed. The stock Docker image does not include Codex.
+
+Submitting sends the draft (including Bcc), available sender addresses, matching contacts and optionally the quoted conversation to Codex. The CLI can use cloud inference. Attachments are excluded. AI edits use the regular draft autosave workflow.
+
+The composer footer shows the last request's input plus output tokens. Hover for the cached input and reasoning breakdown. **Settings → AI Assist** shows today's total (mail server time), all-time totals and usage by model. LiteMail stores daily counts per model in its database when Codex reports usage, including clarification responses and edits you undo. Tracking starts with this version and excludes other Codex activity. Token counts do not indicate remaining subscription quota.
+
+## Deployment choices
+
+Both options serve the same built UI at [http://127.0.0.1:8080](http://127.0.0.1:8080). Check [GET /health](http://127.0.0.1:8080/health) for status `ok` and mode `service`. Pick one instance per data root. Keep both modes on loopback. Service mode requires an access key.
+
+### Standalone
+
+Use Node.js 24 and a .NET 10 compatible SDK to build. This example publishes a Windows x64 executable with its own runtime. Run from the repository root.
+
+```powershell
+npm.cmd ci
+npm.cmd run build
+dotnet publish server -c Release -r win-x64 --self-contained true -o artifacts/bin/server
+$env:LITEMAIL_DATA_DIR = Join-Path $HOME 'LiteMailData'
+.\artifacts\bin\server\LiteMail.Server.exe
+```
+
+Stop with Ctrl+C. The root must be absolute and outside the application. A release installed as `bin/server/` also supports a default sibling `data/` alongside `bin/`. Set `LITEMAIL_PORT` to change the listener. The Windows desktop application automatically starts or reuses the local service.
+
+### Docker
+
+Use a Linux container engine with Docker Compose. Build from the repository root. No host npm or .NET runtime is required.
+
+```powershell
+docker compose up -d --build
+docker compose logs server
+Invoke-RestMethod http://127.0.0.1:8080/health
+docker compose down
+```
+
+Compose publishes the port on host loopback only. Set `LITEMAIL_PORT` for a different host port or `LITEMAIL_IMAGE` for a custom image tag. A named volume persists at `/data` by default. To use a bind mount set `LITEMAIL_STORAGE` to an absolute host directory writable by the container user. Avoid volume deletion when stopping the service.
+
+Both modes initialise `config`, `database`, `mail`, `attachments`, `drafts`, `outbox`, `cache` and `logs`. A process holds `config/server.lock` while running. The lock file can remain after shutdown. No browser mailbox data is migrated. Clients using the same browser origin may see the same demo data even when switching deployment modes.
+
+## Browser
+
+From the repository root with Node.js 24 and npm installed, run these commands in PowerShell.
+
+```powershell
+npm.cmd ci
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Open [LiteMail](http://127.0.0.1:5173) and allow separate compose windows. Use one mailbox tab at a time. Mail and attachments live in the browser's IndexedDB for the current origin. Clearing site data removes local changes. Use Ctrl+K to search, right-click a row for actions and drag the pane dividers to resize.
+
+## Windows
+
+Install the .NET 10 SDK or a compatible newer SDK, the .NET 10 Desktop Runtime and WebView2 Runtime. Build the web assets first. Run from the same directory after installing npm dependencies.
+
+```powershell
+npm.cmd run build
+dotnet publish desktop -c Release -o artifacts/windows
+dotnet publish server -c Release -r win-x64 --self-contained true -o artifacts/windows/server
+$env:LITEMAIL_DATA_DIR = Join-Path $HOME 'LiteMailData'
+Start-Process -FilePath .\artifacts\windows\LiteMail.exe
+```
+
+Keep the output folder together. This framework-dependent build includes its own web assets. Publish the server into the sibling server subdirectory before launching. The desktop mailbox uses a separate application profile. Open an attachment by name, drag it to Explorer or choose Save As. Save all attachments keeps both copies if names collide.
+
+## Tests
+
+Use Microsoft Edge on Windows. The browser suite starts its own server on loopback port 5174. For the desktop smoke test, build the web assets first.
+
+```powershell
+npm.cmd test
+npm.cmd run build
+dotnet build desktop -c Debug -p:SmokeTest=true -p:OutputType=Exe -p:DisableWinExeOutputInference=true
+dotnet .\desktop\bin\Debug\net10.0-windows\LiteMail.dll
+```
+
+The smoke test uses a temporary profile, captures application launches and checks the Windows drag payload. It does not drive third-party viewers or Explorer. The browser tests simulate file picker writes.
+
+## Code map
+
+- `web/` contains the React UI, sample data, browser persistence, composer and attachment controls.
+- `desktop/` hosts the built UI with WinForms and WebView2. It handles native windows and file operations.
+- `server/` is the shared .NET 10 service. The root Dockerfile builds the web assets and publishes this same project. Compose provides the persistent storage and host binding.
+- `tests/` contains Playwright and Windows regression tests.
+- The root npm lockfile pins the web dependencies. The npm package is private to prevent accidental npm publication.
+
+The demo stores the whole mailbox as one record. It is unsuitable for real accounts, concurrent updates or large mailboxes. Do not commit mail, profiles, tokens, local settings or build results.
+
+
+## Mail service preview
+
+Standalone and Compose start in service mode by default. Open the loopback UI and enter the generated key from `config/access.key` inside the selected data root. For named Docker volumes, read that file privately inside the container. A random `LITEMAIL_TOKEN` of at least 32 characters can override it. Keep keys and all data private. Restart with a different key to revoke access. Use `/?demo` for synthetic mail only.
+
+For a combined Windows package, publish desktop to `artifacts/bin` and the self-contained service to `artifacts/bin/server` as above. Run `.\artifacts\bin\LiteMail.exe` for automatic local startup, authenticated reuse and shutdown of a managed child when its owner exits. Stop any demo server on the same port first. Only `--demo` uses bundled sample mail. The optional `--local` flag is equivalent to normal startup. The experimental `--remote https://host` client requires a separately secured HTTPS endpoint and manual key entry. Public hosting is unsupported.
+
+In Settings, add a Gmail, Google Workspace or Yahoo mailbox. Use the full email address and a provider-issued app password where allowed. Never enter your regular password. The Windows standalone service also supports interactive Google sign-in. Register a Google OAuth Desktop client, enable the mail scope and configure consent and test users. Place the downloaded installed-app JSON at `config/google-client.json` under the private data root. Select Gmail, fill in your address and sender name and choose Sign in with Google. Use the default browser on the service computer. Provider policies and consent restrictions may prevent access.
+
+Optional first-run `config/accounts.json` is a JSON array such as `[{"email":"owner@example.test","provider":"gmail"}]`. Presets create disconnected entries only on an empty store. Disable an account to stop background work while retaining local mail. Re-enabling it resumes queued submissions. Check Settings for outgoing status. An uncertain submission requires manual verification with the provider before sending again.
+
+The service uses SQLite WAL and FTS5, IMAP over TLS, and SMTP over TLS. Defaults are 365 days of headers, 90 days of bounded body prefetch, on-demand parts, and a soft 5 GB decoded content target per account. Search shows cached text and header matches first. After a short pause, the search terms are also sent to every enabled direct IMAP account. Results include provider text matches even when the body is not cached. Gmail uses All Mail alongside Inbox, Sent and Trash when available.
+
+Opening a custom IMAP folder retrieves older headers outside the sync window. Both discovery modes fetch up to 100 matches per folder at a time. Use **Load more from server** to extend the set and **Next** to page through it. Retrieved headers remain cached and are checked on sync. Bodies and attachments load on demand.
+
+A loaded unread message can be marked read after two seconds in the visible reader. Use the moon or sun in the header to switch themes. Use the sun or moon beside the subject to override adaptive message colors. Complex newsletters open in original colors.
+
+The Windows desktop app shows native toasts while running, including when minimized to the tray. Use **Test notification** in the tray menu. Windows notification settings and Do Not Disturb control banner visibility. The server supplies arrivals and does not post notifications from a background service.
+
+Online mailbox changes require provider access. Drafts and outgoing attachments are durable, subject to the HTTP request limit of approximately 30 MB. Desktop Open retains its separate size limit. Gmail and Yahoo are expected to create their own Sent copies. Live provider compatibility remains unverified.
+
+Back up the entire data root with the server stopped. Never share a live SQLite file. Windows protects account secrets with user-scoped DPAPI. On Linux protect the data volume and key ring using filesystem permissions and encrypted storage. Database contents and cached messages are not encrypted by LiteMail. Restore on the same OS and under the same identity. Cross-platform credential transfer is unsupported.
+
+## Additional tests
+
+Build the web UI first. Run `dotnet run --project tests/Storage -c Release` for a generated mailbox test. With Docker Desktop and Edge installed, run `./tests/Test-Mail.ps1 -Executable ./artifacts/bin/server/LiteMail.Server.exe -Image litemail:local` after building the server and image. This starts GreenMail on loopback ports 3025 and 3143, creates isolated test roots and checks real protocol flows and restarts on both hosts. Never set `LITEMAIL_TEST=1` on a real store. It enables plaintext synthetic mail on those test endpoints only.

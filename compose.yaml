@@ -1,0 +1,14 @@
+services:
+  server:
+    build: .
+    image: ${LITEMAIL_IMAGE:-litemail:local}
+    environment:
+      LITEMAIL_MODE: ${LITEMAIL_MODE:-service}
+    ports:
+      - "127.0.0.1:${LITEMAIL_PORT:-8080}:8080"
+    volumes:
+      - "${LITEMAIL_STORAGE:-mail-data}:/data"
+    restart: unless-stopped
+
+volumes:
+  mail-data:

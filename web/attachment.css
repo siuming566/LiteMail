@@ -1,0 +1,105 @@
+.save-all {
+  margin: 1.15em 0 0.45em;
+  color: var(--blue);
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0.45em 0;
+  width: min(100%, 24em);
+  background: light-dark(#f7f9fc, #323842);
+  border: 1px solid light-dark(#c2cdda, #3a4049);
+  border-radius: 0.5em;
+}
+.attachment .open-file {
+  user-select: none;
+  flex: 1;
+  min-width: 9em;
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.6em 0.85em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.attachment small {
+  display: block;
+  color: light-dark(#55637a, #aeb8c6);
+  margin-top: 0.15em;
+}
+.attachment .save-file {
+  color: var(--blue);
+  margin: 0.3em 0.4em 0.3em auto;
+  font-weight: 600;
+  padding: 0.55em;
+}
+.attachment button.open-file:hover span {
+  color: var(--blue);
+}
+.viewer {
+  width: min(94vw, 900px);
+  height: 92dvh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.65em;
+  color: inherit;
+  background: var(--wash);
+  box-shadow: 0 12px 54px #10234144;
+}
+.viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.viewer::backdrop {
+  background: #13263c66;
+}
+.viewer header {
+  background: var(--surface);
+  padding: 0.5em 0.85em;
+  gap: 0.65em;
+  border-bottom: 1px solid var(--line);
+}
+.viewer strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.viewer p {
+  padding: 1em;
+}
+
+.file-content {
+  overflow: auto;
+  min-height: 0;
+  padding: 1em;
+  flex: 1;
+  background: light-dark(#e1e7ef, #1c2026);
+}
+.file-content img {
+  display: block;
+  margin: auto;
+  background: var(--surface);
+  box-shadow: 0 2px 6px #00193229;
+}
+.file-content img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.file-content pre {
+  margin: 0;
+  padding: 1em;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inline-attachment {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1em 0;
+}

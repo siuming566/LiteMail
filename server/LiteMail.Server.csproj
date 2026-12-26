@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Storage" />
+    <PackageReference Include="Google.Apis.Auth" Version="1.80.0" />
+    <PackageReference Include="MailKit" Version="5.2.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
+    <Content Include="../web/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireWebBuild" BeforeTargets="PrepareForBuild" Condition="!Exists('../web/dist/index.html')">
+    <Error Text="Run npm run build from the repository root before building the server." />
+  </Target>
+</Project>

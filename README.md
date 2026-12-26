@@ -1,0 +1,43 @@
+# LiteMail
+
+A single-user email client for Windows and the browser. Search across accounts, read cached mail offline, and reply in a separate compose window. Run the mail service locally or in Docker.
+
+**0.1.0-alpha** · Start with the demo. The installed app defaults to real mail, including delivery and mailbox changes.
+
+![LiteMail showing a fictional inbox and message in light mode](docs/screenshots/light.png)
+
+<details>
+<summary>View dark mode</summary>
+
+![The same demo inbox in dark mode](docs/screenshots/dark.png)
+
+</details>
+
+## Try it without an account
+
+From the repository root with Node.js 24 installed, run the following in PowerShell.
+
+```powershell
+npm.cmd ci
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Open [the demo](http://127.0.0.1:5173/?demo). Pick one of five fictional accounts, press Ctrl+K to search, or drag the dividers to resize the panes. Demo changes stay in this browser. Clearing site data resets them.
+
+## Connect a mailbox
+
+| Setup | What to expect |
+| --- | --- |
+| [Windows desktop](docs/guide.md#windows) | Native notifications, attachment drag and drop, and a local service |
+| [Standalone](docs/guide.md#standalone) or [Docker](docs/guide.md#docker) | Browser UI with a private data directory and access key |
+| [Provider setup](docs/guide.md#mail-service-preview) | Gmail, Google Workspace and Yahoo. Provider policies may limit sign-in. |
+
+Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts and quoted mail to Codex when you submit an instruction. Use a test mailbox while evaluating the alpha.
+
+## Development
+
+The React UI runs in a browser or Windows WebView2. The ASP.NET Core service owns SQLite storage, IMAP sync and SMTP delivery. See the [architecture and API](docs/architecture.md), [testing guide](CONTRIBUTING.md) and [security policy](SECURITY.md).
+
+The next priorities are reproducible provider tests, recovery after interrupted sync or delivery, and a tested Windows installation and upgrade path.
+
+LiteMail is available under the [MIT License](LICENSE).

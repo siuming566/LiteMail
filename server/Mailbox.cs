@@ -1,0 +1,412 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using MailKit.Security;
+using MimeKit;
+
+sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : BackgroundService
+{
+    readonly ConcurrentDictionary<string, string> status = new();
+    readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
+    readonly ConcurrentDictionary<string, DateTime> due = new();
+    readonly ConcurrentDictionary<string, DateTime> fullDue = new();
+    readonly ConcurrentDictionary<string, int> failures = new();
+    readonly SemaphoreSlim wake = new(0, 1);
+    readonly Lock editing = new();
+    readonly ConcurrentDictionary<string, InboxCursor> inboxes = new();
+    record Arrival(long Count, string Sender, string Subject);
+    volatile Arrival arrivals = new(0, "", "");
+    SemaphoreSlim Gate(string id) => locks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+    Account Active(string id) => store.Accounts().Single(a => a.Id == id && a.Enabled && a.Test == test);
+    void Refresh(string? account = null)
+    {
+        if (account == null)
+        {
+            fullDue.Clear();
+            due.Clear();
+        }
+        else
+        {
+            fullDue.TryRemove(account, out _);
+            due.TryRemove(account, out _);
+        }
+        lock (editing) if (wake.CurrentCount == 0) wake.Release();
+    }
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        var active = new Dictionary<string, (Account Account, CancellationTokenSource Stop, Task Work)>();
+        var nextCleanup = DateTime.MinValue;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (DateTime.UtcNow >= nextCleanup)
+                {
+                    outgoing.Cleanup();
+                    nextCleanup = DateTime.UtcNow.AddMinutes(1);
+                }
+                foreach (var a in store.Accounts())
+                {
+                    if (active.TryGetValue(a.Id, out var current))
+                    {
+                        if (current.Account != a) current.Stop.Cancel();
+                        if (!current.Work.IsCompleted) continue;
+                        current.Stop.Dispose();
+                        active.Remove(a.Id);
+                    }
+                    if (!a.Enabled || a.Test != test) continue;
+                    var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    active.Add(a.Id, (a, stop, RunAccount(a, stop.Token)));
+                }
+                await wake.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            }
+        }
+        finally
+        {
+            foreach (var item in active.Values) item.Stop.Cancel();
+            await Task.WhenAll(active.Values.Select(x => x.Work));
+            foreach (var item in active.Values) item.Stop.Dispose();
+        }
+    }
+
+    async Task RunAccount(Account account, CancellationToken ct)
+    {
+        Task? watch = null;
+        var retry = DateTime.MinValue;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (due.GetValueOrDefault(account.Id) <= DateTime.UtcNow)
+                    await Poll(account, ct);
+                if (status.GetValueOrDefault(account.Id) == "Synced" && watch?.IsCompleted != false && DateTime.UtcNow >= retry)
+                {
+                    retry = DateTime.UtcNow.AddSeconds(30);
+                    watch = WatchInbox(account, ct);
+                }
+                await Task.Delay(750, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally
+        {
+            if (watch != null && ct.IsCancellationRequested) await watch;
+            lock (editing) if (wake.CurrentCount == 0) wake.Release();
+        }
+    }
+
+    async Task WatchInbox(Account account, CancellationToken ct)
+    {
+        try { await new Imap(account).Watch(() => due.TryRemove(account.Id, out _), ct); }
+        catch (Exception) { /* Polling continues when IDLE is unavailable. */ }
+    }
+
+    async Task Poll(Account a, CancellationToken ct)
+    {
+        var gate = Gate(a.Id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (!store.Accounts().Contains(a)) return;
+            status[a.Id] = "Syncing";
+            due[a.Id] = DateTime.MaxValue;
+            var deadline = fullDue.GetOrAdd(a.Id, DateTime.MinValue);
+            var full = deadline <= DateTime.UtcNow;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(5));
+            var token = timeout.Token;
+            Exception? submission = null;
+            try { await outgoing.Deliver(a, token); }
+            catch (Exception ex) { submission = ex; }
+            var inbox = inboxes.GetOrAdd(a.Id, _ => new InboxCursor());
+            await new Imap(a).Sync(
+                batch =>
+                {
+                    store.Atomic(() => { foreach (var mail in batch) store.Save(mail); });
+                    foreach (var mail in batch) inbox.Observe(mail);
+                },
+                (folder, epoch, uids) =>
+                {
+                    store.Reconcile(a.Id, folder, epoch, uids);
+                    if (folder != "Inbox") return;
+                    var batch = inbox.Complete(epoch, uids);
+                    if (batch.Count > 0)
+                        lock (inboxes) arrivals = new(arrivals.Count + batch.Count, batch.Sender, batch.Subject);
+                },
+                names => store.Atomic(() =>
+                {
+                    foreach (var old in store.Folders(a.Id).Except(names))
+                        store.Exec("DELETE FROM messages WHERE account=@0 AND folder=@1 AND uid>0", a.Id, old);
+                    store.Exec("UPDATE accounts SET folders=@1 WHERE id=@0", a.Id, JsonSerializer.Serialize(names));
+                }), token, (folder, epoch) => store.Cached(a.Id, folder, epoch), full);
+            if (full)
+            {
+                TrimCache(a.Id);
+                var next = DateTime.UtcNow.AddMinutes(30);
+                fullDue.TryUpdate(a.Id, next, deadline);
+                deadline = next;
+            }
+            if (submission != null) throw submission;
+            status[a.Id] = "Synced";
+            failures[a.Id] = 0;
+            var fallback = DateTime.UtcNow.AddSeconds(120);
+            due.TryUpdate(a.Id, fallback < deadline ? fallback : deadline, DateTime.MaxValue);
+        }
+        catch (Exception ex)
+        {
+            var auth = ex is AuthenticationException or Google.Apis.Auth.OAuth2.Responses.TokenResponseException;
+            status[a.Id] = auth ? "Check sign-in" : "Sync failed · Retrying";
+            Console.Error.WriteLine("Mail sync failed ({0})", ex.GetType().Name);
+            var n = failures.AddOrUpdate(a.Id, 1, (_, v) => Math.Min(6, v + 1));
+            due.TryUpdate(a.Id, DateTime.UtcNow.AddSeconds(auth ? 900 : 5 << n), DateTime.MaxValue);
+        }
+        finally { gate.Release(); }
+    }
+
+    IResult Configure(Account input)
+    {
+        lock (editing)
+        {
+            var all = store.Accounts();
+            var old = all.SingleOrDefault(a => a.Id == input.Id);
+            // A removed preset can be configured again without creating a duplicate.
+            if (string.IsNullOrEmpty(input.Id))
+                old = all.SingleOrDefault(a => !a.Enabled && a.Secret.Length == 0 && a.Email == input.Email);
+            var secret = string.IsNullOrWhiteSpace(input.Secret) ? old?.Secret : input.Secret.Trim();
+            if ((old == null && !string.IsNullOrEmpty(input.Id)) ||
+                (old != null && (old.Email != input.Email || old.Provider != input.Provider)) ||
+                (test ? !input.Test || !input.Email.EndsWith("@example.test", StringComparison.OrdinalIgnoreCase)
+                      : input.Provider is not ("gmail" or "yahoo")) ||
+                !MailboxAddress.TryParse(input.Email, out var address) || address.Address != input.Email ||
+                input.Days is < 1 or > 3650 || input.BodyDays < 0 || input.BodyDays > input.Days ||
+                string.IsNullOrWhiteSpace(input.Name) || input.Name.Any(char.IsControl) || string.IsNullOrWhiteSpace(secret))
+                return Results.BadRequest(new { error = "Check account, app password and sync windows." });
+            if (all.Any(a => a.Id != old?.Id && a.Email.Equals(input.Email, StringComparison.OrdinalIgnoreCase)))
+                return Results.Conflict(new { error = "This address already exists." });
+            var record = input with { Id = old?.Id ?? Guid.NewGuid().ToString(), Secret = input.Test ? secret : secret.Replace(" ", "") };
+            store.SaveAccount(record);
+            status[record.Id] = record.Enabled ? "Waiting" : "Disconnected";
+            Refresh(record.Id);
+            return Results.Ok(new { record.Id });
+        }
+    }
+
+    internal static IEnumerable<Account> VisibleAccounts(List<Account> accounts, Preset[]? presets)
+    {
+        if (presets == null) return accounts;
+        // Presets control display order. Only unconfigured placeholders can disappear.
+        var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var preset in presets) order.TryAdd(preset.Email, order.Count);
+        return accounts.Where(a => a.Enabled || a.Secret.Length > 0 || order.ContainsKey(a.Email))
+            .OrderBy(a => order.GetValueOrDefault(a.Email, int.MaxValue));
+    }
+
+    public void Map(RouteGroupBuilder api, Preset[]? presets)
+    {
+        api.MapGet("/arrivals", () => arrivals);
+        api.MapGet("/accounts", () => VisibleAccounts(store.Accounts(), presets).Select(a => new
+        {
+            a.Id,
+            a.Email,
+            a.Name,
+            a.Provider,
+            a.Enabled,
+            a.Days,
+            a.BodyDays,
+            configured = a.Secret.Length > 0,
+            a.OAuth,
+            status = status.GetValueOrDefault(a.Id, "Waiting"),
+            folders = store.Folders(a.Id),
+            unread = store.Value("SELECT count(*) FROM messages WHERE account=@0 AND folder='Inbox' AND unread", a.Id)
+        }));
+        api.MapPost("/accounts", (Account input) => input.Secret?.Trim().Replace(" ", "").StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal) == true
+            ? Results.BadRequest() : Configure(input));
+        api.MapPost("/accounts/google", async (Account input, CancellationToken ct) =>
+        {
+            var file = Path.Combine(data, "config", "google-client.json");
+            if (test || !OperatingSystem.IsWindows() || input.Provider != "gmail" || !MailboxAddress.TryParse(input.Email, out _))
+                return Results.BadRequest(new { error = "Use the local Windows service and a Gmail account." });
+            if (!File.Exists(file))
+                return Results.BadRequest(new { error = "Install the Google Desktop OAuth client file in config/google-client.json first." });
+            try
+            {
+                var grant = await GoogleLogin.Authorize(file, input.Email, ct);
+                return Configure(input with { Secret = grant, Enabled = true });
+            }
+            catch { return Results.BadRequest(new { error = "Sign-in failed or cancelled. Select the matching Google account and grant mail access." }); }
+        });
+        api.MapPost("/sync", () => { Refresh(); return Results.Accepted(); });
+        api.MapGet("/contacts", store.Contacts);
+        api.MapGet("/messages", (string? account, string? folder, string? q, bool? unread, string? sort, int? offset) =>
+            store.Page(account, folder, q, unread, sort, offset));
+        api.MapPost("/results", (string q, bool unread, string sort, int offset, string[] hits) =>
+            store.Page(null, null, q, unread, sort, offset, hits));
+        api.MapPost("/discover", Discover);
+        api.MapGet("/messages/{id}", Detail);
+        api.MapGet("/messages/{id}/parts/{index:int}", Download);
+        api.MapPatch("/messages/{id}", Update);
+        api.MapPost("/folders", Folder);
+        api.MapPut("/drafts/{id:guid}", async (Guid id, HttpRequest request, CancellationToken ct) =>
+        {
+            var result = await outgoing.Save(id, request, ct);
+            if (request.Form["action"] == "send" &&
+                store.Value("SELECT account FROM drafts WHERE id=@0", id.ToString()) is string account)
+                Refresh(account);
+            return result;
+        });
+        api.MapGet("/outbox", () => store.Query("""
+            SELECT id,subject,state,account,updated FROM drafts WHERE state NOT IN ('draft','discarded')
+            ORDER BY state='accepted', updated DESC, rowid DESC
+            """, r => new { id = r.GetString(0), subject = r.GetString(1), state = r.GetString(2), account = r.GetString(3), updated = r.GetInt64(4) }));
+        api.MapDelete("/outbox/completed", outgoing.ClearCompleted);
+        api.MapDelete("/outbox/{id:guid}", outgoing.Dismiss);
+    }
+
+    record Discovery(string Account, string? Folder, string? Q, bool Unread, int Skip);
+    async Task<IResult> Discover(Discovery request, CancellationToken ct)
+    {
+        var account = Active(request.Account);
+        var text = request.Q?.Trim() ?? "";
+        if (request.Skip is < 0 or > 10000000 || text.Length > 256 || text.Any(char.IsControl) ||
+            (text.Length == 0 && !store.Folders(account.Id).Contains(request.Folder)))
+            return Results.BadRequest();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(90));
+        var gate = Gate(account.Id);
+        await gate.WaitAsync(timeout.Token);
+        try
+        {
+            if (Active(account.Id) != account) return Results.Conflict();
+            var (messages, more) = await new Imap(account).Discover(request.Folder, text, request.Skip, request.Unread, timeout.Token);
+            store.Atomic(() => { foreach (var mail in messages) store.Save(mail); });
+            return Results.Ok(new { hits = messages.Select(m => m.Id), more });
+        }
+        finally { gate.Release(); }
+    }
+
+    async Task<IResult> Detail(string id, CancellationToken ct)
+    {
+        var mail = store.Find(id);
+        if (mail == null) return Results.NotFound();
+        if (mail.Body != null || mail.Html != null)
+        {
+            var preview = MailText.Repair(mail);
+            if (!ReferenceEquals(preview, mail))
+                store.Atomic(() =>
+                {
+                    if (store.Find(id) is { } current && current.Html == mail.Html)
+                        store.Save(current with { Html = preview.Html, Body = preview.Body });
+                });
+            return Results.Ok(preview);
+        }
+        var fetched = await new Imap(Active(mail.Account)).Read(mail, null, null, ct);
+        store.Atomic(() =>
+        {
+            if (store.Find(id) is { } current)
+                store.Save(current with { Body = fetched.Body, Html = fetched.Html });
+        });
+        return Results.Ok(fetched);
+    }
+
+    string AttachmentDirectory(string account) =>
+        Directory.CreateDirectory(Path.Combine(data, "attachments", Guid.Parse(account).ToString())).FullName;
+
+    void TrimCache(string account)
+    {
+        // Only downloaded parts and provider bodies are disposable. Never touch the draft/outbox tables.
+        const long budget = 5_000_000_000;
+        var files = new DirectoryInfo(AttachmentDirectory(account)).EnumerateFiles().Where(f => f.Extension == "").ToArray();
+        var bytes = files.Sum(f => f.Length);
+        var bodyBytes = (long)store.Value("SELECT coalesce(sum(length(CAST(detail AS BLOB))),0) FROM messages WHERE account=@0 AND uid>0", account)!;
+        if (bytes + bodyBytes <= budget) return;
+        foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
+        {
+            if (bytes + bodyBytes <= budget) break;
+            try { var length = file.Length; file.Delete(); bytes -= length; }
+            catch (IOException) { /* A reader may still hold the file. */ }
+        }
+        if (bodyBytes <= budget) return;
+        store.Atomic(() =>
+        {
+            var oldest = store.Query("""
+                SELECT rowid,length(CAST(detail AS BLOB)) FROM messages
+                WHERE account=@0 AND uid>0 AND detail IS NOT NULL ORDER BY stamp
+                """, r => (row: r.GetInt64(0), size: r.GetInt64(1)), account);
+            foreach (var item in oldest)
+            {
+                store.Exec("UPDATE messages SET detail=NULL WHERE rowid=@0; UPDATE search SET body=NULL WHERE rowid=@0", item.row);
+                bodyBytes -= item.size;
+                if (bodyBytes < budget * 0.95) break;
+            }
+        });
+    }
+
+    async Task<IResult> Download(string id, int index, CancellationToken ct)
+    {
+        var mail = store.Find(id);
+        if (mail == null || index < 0 || index >= mail.Files.Length) return Results.NotFound();
+        var file = mail.Files[index];
+        if (mail.Folder == "Drafts")
+            return Results.File((byte[])store.Value("SELECT bytes FROM parts WHERE draft=@0 AND position=@1", id, index)!,
+                "application/octet-stream", file.Name);
+        var path = Path.Combine(AttachmentDirectory(mail.Account), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(id + "-" + index))));
+        if (!File.Exists(path))
+        {
+            var temp = path + "." + Guid.NewGuid() + ".tmp";
+            try
+            {
+                await using (var stream = File.Create(temp))
+                    await new Imap(Active(mail.Account)).Read(mail, index, stream, ct);
+                try { File.Move(temp, path); } catch (IOException) when (File.Exists(path)) { }
+            }
+            finally { File.Delete(temp); }
+        }
+        return Results.File(path, "application/octet-stream", file.Name, enableRangeProcessing: true);
+    }
+
+    async Task<IResult> Update(string id, Change change, CancellationToken ct)
+    {
+        if (store.Find(id) is not { } original || original.Folder == "Drafts" || change.Folder == "Drafts")
+            return Results.NotFound();
+        var gate = Gate(original.Account);
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (store.Find(id) is not { } mail) return Results.Conflict();
+            await new Imap(Active(mail.Account)).Change(mail, change, ct);
+            if (change.Folder != null && change.Folder != mail.Folder)
+            {
+                store.Exec("DELETE FROM messages WHERE id=@0", id);
+                Refresh(mail.Account);
+            }
+            else store.Atomic(() =>
+            {
+                // Gmail exposes one message through multiple label UIDs.
+                var copies = mail.GmailId == null ? [mail] : store.Query(
+                    "SELECT summary FROM messages WHERE account=@0 AND gmail=@1",
+                    r => Mail.Parse(r.GetString(0)), mail.Account, mail.GmailId);
+                foreach (var copy in copies)
+                    store.Save(copy with { Unread = change.Unread ?? copy.Unread, Flagged = change.Flagged ?? copy.Flagged });
+            });
+            return Results.NoContent();
+        }
+        finally { gate.Release(); }
+    }
+
+    async Task<IResult> Folder(FolderEdit edit, CancellationToken ct)
+    {
+        var account = Active(edit.Account);
+        var gate = Gate(account.Id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var imap = new Imap(account);
+            if (edit.Delete) await imap.Delete(edit.Folder, ct);
+            else if (edit.NewName != null) await imap.Rename(edit.Folder, edit.NewName, ct);
+            else await imap.Create(edit.Folder, ct);
+            Refresh(account.Id);
+            return Results.NoContent();
+        }
+        finally { gate.Release(); }
+    }
+}

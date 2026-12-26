@@ -1,0 +1,399 @@
+import { test, expect } from '@playwright/test'
+
+test('service login, protected reply and durable save acknowledgement', async ({
+  page,
+}) => {
+  const account = {
+    id: 'primary',
+    email: 'owner@example.test',
+    name: 'Owner',
+    provider: 'gmail',
+    enabled: true,
+    folders: [],
+    status: 'Ready',
+    unread: 1,
+  }
+  const message = {
+    id: 'one',
+    account: account.id,
+    folder: 'Inbox',
+    name: 'Sender',
+    subject: 'Service mail',
+    from: 'sender@example.test',
+    replyTo: 'replies@example.test',
+    to: account.email,
+    cc: 'team@example.test',
+    messageId: 'one@example.test',
+    date: Date.now(),
+    unread: true,
+    files: [{ type: 'text/plain', name: 'sample.txt', size: 7 }],
+    body: null,
+    html: null,
+    revision: 0,
+  }
+  const writes = []
+  const release = Promise.withResolvers()
+  const leaked = []
+  await page.route('https://tracker.invalid/**', (route) => {
+    leaked.push(route.request().url())
+    return route.abort()
+  })
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request()
+    if (request.headers().authorization !== 'Bearer synthetic')
+      return route.fulfill({ status: 401 })
+    const path = new URL(request.url()).pathname.slice('/api/v1/'.length)
+    if (path === 'accounts') return route.fulfill({ json: [account] })
+    if (path === 'outbox') return route.fulfill({ json: [] })
+    if (path === 'contacts')
+      return route.fulfill({ json: { 'jane@example.test': 'Jane Doe' } })
+    if (path === 'messages')
+      return route.fulfill({ json: { messages: [message], more: false } })
+    if (path === 'messages/one')
+      return route.fulfill({
+        json: {
+          ...message,
+          body: 'Quote',
+          html: '<div style="background-color:white"><b>Quote</b></div><img src="https://tracker.invalid/pixel"><script>throw 1</script>',
+        },
+      })
+    if (path === 'messages/one/parts/0')
+      return route.fulfill({ body: 'example' })
+    if (path.startsWith('drafts/')) {
+      writes.push(request.postDataBuffer().toString())
+      if (writes.length === 1) return route.fulfill({ status: 503 })
+      if (writes.length === 2)
+        return route.fulfill({ json: { revision: 1, state: 'draft' } })
+      await release.promise
+      return route.fulfill({ json: { revision: 2, state: 'queued' } })
+    }
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/?service')
+  const connect = async (token) => {
+    await page.getByLabel('Service token').fill(token)
+    await page.getByText('Connect', { exact: true }).click()
+  }
+  await connect('invalid')
+  await expect(page.getByRole('alert')).toContainText('Access denied')
+  await expect(page.locator('.row')).toHaveCount(0)
+  await connect('synthetic')
+  const body = page.frameLocator('.body iframe')
+  await expect(body.locator('b')).toHaveText('Quote')
+  await page.getByTitle('Use dark theme').click()
+  await expect(body.locator('b')).toHaveCSS('color', 'rgb(185, 193, 202)')
+  await expect(body.locator('html')).toHaveCSS(
+    'background-color',
+    'rgb(35, 39, 45)',
+  )
+  await page.getByTitle('Show original message colors').click()
+  await expect(body.locator('b')).toHaveCSS('color', 'rgb(32, 36, 42)')
+  await page.getByTitle('Use dark message colors').click()
+  await expect(body.locator('b')).toHaveCSS('color', 'rgb(185, 193, 202)')
+  await expect(body.locator('img[src],script')).toHaveCount(0)
+  await page.getByTitle('Open sample.txt').click()
+  await expect(page.locator('dialog pre')).toHaveText('example')
+  await page.getByTitle('Close preview').click()
+  const popup = page.waitForEvent('popup')
+  await page.getByTitle('Reply all', { exact: true }).click()
+  const reply = await popup
+  const quote = reply.frameLocator('.original iframe')
+  await expect(quote.locator('html')).toHaveCSS(
+    'background-color',
+    'rgb(35, 39, 45)',
+  )
+  await expect(quote.locator('b')).toHaveCSS('color', 'rgb(185, 193, 202)')
+  await page.getByTitle('Use light theme').click()
+  await expect(quote.locator('html')).toHaveCSS(
+    'background-color',
+    'rgb(255, 255, 255)',
+  )
+  await page.getByTitle('Use dark theme').click()
+  await expect(quote.locator('html')).toHaveCSS(
+    'background-color',
+    'rgb(35, 39, 45)',
+  )
+  await expect(reply.getByTitle(message.replyTo)).toBeVisible()
+  await expect(reply.getByTitle(message.cc)).toBeVisible()
+  await expect(reply.locator('.chip')).toHaveCount(2)
+  const to = reply.getByLabel('To', { exact: true })
+  await to.fill('ja')
+  await expect(reply.locator('.suggestions')).toContainText('jane@example.test')
+  await to.press('Enter')
+  await expect(reply.getByTitle('jane@example.test')).toBeVisible()
+  await reply.locator('.editor').fill('Draft text')
+  await expect(reply.getByRole('status')).toContainText('Save failed')
+  await reply.keyboard.press('Control+s')
+  await expect(reply.getByRole('status')).toContainText('Draft saved')
+  await reply.getByText('Send', { exact: true }).click()
+  await expect.poll(() => writes.length).toBe(3)
+  expect(reply.isClosed()).toBe(false)
+  const closed = reply.waitForEvent('close')
+  release.resolve()
+  await closed
+  expect(writes[2]).toContain('"revision":1')
+  expect(writes[2]).toContain('"messageId":"one@example.test"')
+  expect(writes[2]).toContain('"account":"primary"')
+  expect(writes[2]).toContain('Draft text')
+  expect(writes[2]).toMatch(/name="action"\s+send/)
+  expect(leaked).toEqual([])
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    'synthetic',
+  )
+  expect(await page.evaluate(() => indexedDB.databases())).toEqual([])
+})
+
+test('private presets stay disconnected until the user chooses an account', async ({
+  page,
+}) => {
+  const accounts = ['gmail', 'gmail', 'yahoo'].map((provider, i) => ({
+    provider,
+    id: String(i),
+    email: 'account' + i + '@example.test',
+    enabled: false,
+    configured: false,
+    folders: [],
+    unread: 0,
+  }))
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/accounts')) return route.fulfill({ json: accounts })
+    if (path.endsWith('/messages'))
+      return route.fulfill({ json: { messages: [] } })
+    if (path.endsWith('/outbox')) return route.fulfill({ json: [] })
+    return route.abort()
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Email', { exact: true })).toHaveValue(
+    accounts[0].email,
+  )
+  await expect(dialog.getByText('Sign in with Google')).toBeVisible()
+  await dialog.getByText(/account1@/).click()
+  await expect(dialog.getByLabel('Provider')).toHaveValue('gmail')
+  await dialog.getByText(/account2@/).click()
+  await expect(dialog.getByLabel('Provider')).toHaveValue('yahoo')
+  await expect(dialog.getByText('Sign in with Google')).toHaveCount(0)
+  await expect(dialog.getByLabel('App password')).toHaveValue('')
+})
+
+test('newsletter images require one-time or per-sender consent and preferences survive reload', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1580, height: 900 })
+  const account = {
+    id: 'one',
+    name: 'Test',
+    email: 'one@example.test',
+    enabled: true,
+    unread: 0,
+    folders: [],
+  }
+  const messages = ['first', 'second', 'third'].map((id) => ({
+    id,
+    account: 'one',
+    folder: 'Inbox',
+    subject: id,
+    name: 'Newsletter',
+    from: id === 'third' ? 'different@example.test' : 'newsletter@example.test',
+    to: account.email + ', other@example.test',
+    cc: 'a@example.test, b@example.test, c@example.test, d@example.test',
+    files: [],
+    date: Date.now(),
+    revision: 0,
+  }))
+  const html = `<!doctype html><html><head>
+    <style>
+      @import "https://tracker.invalid/remote.css";
+      .title{display:none}
+      .offer{background-color:#184aad}
+      @media (min-width: 300px){.offer{padding:18px}}
+    </style></head>
+    <body><div style="display:none">Hidden preheader</div>
+    <table width="560" align="center" cellpadding="0" cellspacing="0" border="0">
+    <tr><td class="offer"><table><tr><td>Newsletter text</td></tr></table>
+    <a href="javascript:alert(1)">Unsafe</a>
+    <a href="https://example.test/rewards">Rewards</a>
+    <img alt="Photo" src="https://tracker.invalid/offer.png" onerror="alert(1)">
+    <div style="background-image:url(https://tracker.invalid/bg.png)">Banner</div>
+    <iframe src="https://tracker.invalid/child"></iframe><script>alert(1)</script></td></tr>
+    </table></body></html>`
+  const requests = []
+  await page.route('https://tracker.invalid/**', (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      contentType: 'image/gif',
+      body: Buffer.from(
+        'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+        'base64',
+      ),
+    })
+  })
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    const key = new URL(route.request().url()).pathname.split('/').pop()
+    if (key === 'accounts') return route.fulfill({ json: [account] })
+    if (key === 'messages')
+      return route.fulfill({ json: { messages, more: false } })
+    if (key === 'outbox') return route.fulfill({ json: [] })
+    return route.fulfill({
+      json: { ...messages.find((m) => m.id === key), html },
+    })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('test')
+  await page.getByText('Connect', { exact: true }).click()
+  const doc = page.frameLocator('.body iframe')
+  await expect(doc.locator('.offer')).toHaveCSS(
+    'background-color',
+    'rgb(24, 74, 173)',
+  )
+  await expect(doc.locator('.offer')).toHaveCSS('padding-top', '18px')
+  await expect(doc.locator('.offer')).toHaveCSS('border-top-width', '0px')
+  await expect(doc.locator('table').first()).toHaveCSS('width', '560px')
+  await expect(doc.getByText('Hidden preheader')).toBeHidden()
+  await expect(page.locator('.title')).toBeVisible()
+  await expect(doc.locator('script,iframe,[onerror],[href]')).toHaveCount(0)
+  await expect(doc.getByRole('link')).toHaveText('Rewards')
+  const to = page.getByRole('list', { name: 'To', exact: true })
+  await expect(to.getByRole('listitem')).toHaveCount(2)
+  await expect(to.locator('.self')).toHaveText(account.email)
+  const cc = page.getByRole('list', { name: 'Cc' })
+  await expect(cc.getByRole('listitem')).toHaveCount(3)
+  await cc.getByText('+1 more').click()
+  await expect(cc.getByRole('listitem')).toHaveCount(4)
+  await expect(doc.locator('img')).toHaveCount(0)
+  await expect(doc.locator('.offer')).toContainText('Photo')
+  expect(requests).toEqual([])
+  await page.getByText('Load images').click()
+  await expect(doc.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  expect(requests).toContain('https://tracker.invalid/offer.png')
+  expect(requests.every((u) => u.endsWith('.png'))).toBe(true)
+  await page.locator('.row').filter({ hasText: 'second' }).click()
+  await expect(page.getByText('Load images')).toBeVisible()
+  await expect(doc.locator('img')).toHaveCount(0)
+  await page.getByText('Always load from newsletter@example.test').click()
+  await expect(doc.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await page.locator('.row').filter({ hasText: 'third' }).click()
+  await expect(page.getByText('Load images')).toBeVisible()
+  await expect(doc.locator('img')).toHaveCount(0)
+  const divider = page.getByRole('separator', { name: 'Folder width' })
+  await divider.press('ArrowRight')
+  const width = await divider.getAttribute('aria-valuenow')
+  await page.locator('.account .section').click()
+  await page.getByText('By date', { exact: true }).click()
+  await page.getByText('By sender', { exact: true }).click()
+  await page.reload()
+  await page.getByLabel('Service token').fill('test')
+  await page.getByText('Connect', { exact: true }).click()
+  await expect(divider).toHaveAttribute('aria-valuenow', width)
+  await expect(page.locator('.account .section')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  await expect(page.getByText('By sender', { exact: true })).toBeVisible()
+  await expect(doc.locator('img')).toHaveJSProperty('naturalWidth', 1)
+  await page.getByText('Stop automatic loading').click()
+  await expect(page.getByText('Load images')).toBeVisible()
+  await page.locator('.row').filter({ hasText: 'second' }).click()
+  await expect(page.getByText('Load images')).toBeVisible()
+  await expect(doc.locator('img')).toHaveCount(0)
+})
+
+test('cached search appears before remote matches, including subsequent batches', async ({
+  page,
+}) => {
+  const account = {
+    id: 'one',
+    email: 'test@example.test',
+    enabled: true,
+    provider: 'gmail',
+    folders: ['Projects'],
+    unread: 0,
+  }
+  const messages = ['cached', 'online', 'older'].map((id) => ({
+    id,
+    subject: id,
+    folder: 'Projects',
+    account: 'one',
+    files: [],
+    name: 'Test',
+    date: Date.now(),
+    revision: 0,
+  }))
+  const release = Promise.withResolvers()
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const key = url.pathname.split('/').pop()
+    const ok = (json) => route.fulfill({ json })
+    if (key === 'accounts') return ok([account])
+    if (key === 'outbox') return ok([])
+    if (key === 'messages')
+      return ok({
+        messages: url.searchParams.get('q') ? [messages[0]] : [],
+        more: false,
+      })
+    if (key === 'discover') {
+      await release.promise
+      const { skip, q } = req.postDataJSON()
+      expect(q).toBe('receipt')
+      return ok({ hits: [skip ? 'older' : 'online'], more: !skip })
+    }
+    if (key === 'results')
+      return ok({
+        messages: messages.filter(
+          (m) => m.id === 'cached' || req.postDataJSON().includes(m.id),
+        ),
+        more: false,
+      })
+    return ok({ ...messages.find((m) => m.id === key), body: 'receipt' })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('test')
+  await page.getByText('Connect', { exact: true }).click()
+  await page.getByPlaceholder('Search all mailboxes').fill('receipt')
+  await expect(page.locator('.row')).toHaveCount(1)
+  await expect(page.locator('.row')).toContainText('cached')
+  release.resolve()
+  await expect(page.locator('.row')).toHaveCount(2)
+  await page.getByText('Load more from server').click()
+  await expect(page.locator('.row')).toHaveCount(3)
+})
+
+test('image attachments appear inline with attachment controls', async ({ page }) => {
+  const account = { id: 'a', email: 'a@example.test', name: 'A', provider: 'gmail', enabled: true, folders: [], unread: 0 }
+  const message = { id: 'image', account: 'a', folder: 'Inbox', name: 'Sender', from: 'sender@example.test', to: account.email, subject: 'Image attachment', date: Date.now(), unread: false, revision: 0, files: [{ name: 'poster.png', type: 'image/png', size: 68 }, { name: 'notes.txt', type: 'text/plain', size: 4 }], body: 'Hello', html: null }
+  await page.route('**/health', (route) => route.fulfill({ json: { mode: 'service' } }))
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname.slice('/api/v1/'.length)
+    if (path === 'accounts') return route.fulfill({ json: [account] })
+    if (path === 'outbox') return route.fulfill({ json: [] })
+    if (path === 'messages') return route.fulfill({ json: { messages: [message], more: false } })
+    if (path === 'messages/image') return route.fulfill({ json: message })
+    if (path === 'messages/image/parts/0') return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=', 'base64') })
+    return route.fulfill({ status: 404 })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('synthetic')
+  await page.getByText('Connect', { exact: true }).click()
+  const preview = page.locator('img.inline-attachment')
+  await expect(preview).toHaveAttribute('alt', 'poster.png')
+  await expect.poll(() => preview.evaluate((img) => img.complete && img.naturalWidth)).toBe(1)
+  await expect(page.getByTitle('Open poster.png')).toBeVisible()
+  await expect(page.getByTitle('Save As · poster.png')).toBeVisible()
+  await expect(page.locator('img.inline-attachment')).toHaveCount(1)
+})

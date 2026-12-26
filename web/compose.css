@@ -1,0 +1,438 @@
+.editor::highlight(assist) {
+  background-color: light-dark(#bee0ff, #355b87);
+}
+.ai-caret {
+  position: fixed;
+  pointer-events: none;
+  border-left: 2px solid var(--blue);
+}
+.compose {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 455px;
+  background: var(--surface);
+  --bar: light-dark(#f5f7fa, #1c2026);
+  --rule: light-dark(#d5deea, #3a4049);
+}
+.compose > * {
+  flex-shrink: 0;
+}
+.compose-menu,
+.commands,
+.compose .format {
+  font-size: var(--toolbar-size);
+}
+.compose footer {
+  font-size: 0.9rem;
+}
+.compose button,
+.compose select {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  padding: 5px 7px;
+  gap: 5px;
+}
+.compose button:hover {
+  background: light-dark(#dce8f5, #353d48);
+}
+.compose svg {
+  width: 13px;
+  height: 13px;
+}
+
+.compose-menu,
+.commands,
+.compose .format,
+.group-tools,
+.field,
+.addresses,
+.compose .files {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.compose-menu,
+.commands,
+.compose .format {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--bar);
+}
+.compose-menu {
+  padding-block: 2px;
+  min-height: 33px;
+}
+.commands {
+  min-height: 43px;
+}
+.commands i,
+.group-tools:before {
+  content: '';
+  height: 20px;
+  border-left: 1px solid light-dark(#cad4df, #3a4049);
+  margin: 0 4px;
+}
+.commands .send {
+  color: white;
+  background: #1768b4;
+  padding: 7px 17px;
+  gap: 9px;
+}
+.commands .send:hover {
+  background: #135595;
+}
+.commands .send svg {
+  fill: currentColor;
+}
+.compose .field,
+.compose .files {
+  min-height: 33px;
+  margin: 0 18px;
+  border-bottom: 1px solid light-dark(#dfe6ee, #3a4049);
+  gap: 10px;
+}
+.compose .field {
+  min-height: 44px;
+  padding: 5px 0;
+  gap: 14px;
+  flex-wrap: nowrap;
+}
+.compose .field:focus-within {
+  border-color: #6b9fd1;
+}
+.field > span {
+  color: light-dark(#52657a, #aeb8c6);
+  width: 64px;
+  flex: none;
+}
+.field input,
+.field select,
+.addresses {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+.field input {
+  padding: 0;
+  font: inherit;
+  width: 100%;
+}
+.field input[aria-label='Subject'] {
+  font-weight: 600;
+}
+.field input::placeholder {
+  color: light-dark(#77869a, #aeb8c6);
+}
+.compose .sender-field select {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: light-dark(#f1f5fa, #323842);
+}
+.compose .bcc-toggle {
+  color: var(--blue);
+  font-weight: 600;
+}
+.compose .bcc-toggle[aria-expanded='true'] {
+  background: var(--select);
+}
+.addresses {
+  padding: 1px 0;
+}
+.addresses .chip {
+  background: light-dark(#e8eef6, #323842);
+  border: 1px solid light-dark(#c9d5e3, #3a4049);
+  padding: 4px 9px;
+  border-radius: 6px;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.entry {
+  position: relative;
+  flex: 1;
+  min-width: 110px;
+}
+.entry .suggestions {
+  max-width: min(65vw, 360px);
+  overflow: auto;
+}
+.compose .files {
+  overflow: auto;
+  max-height: 70px;
+  color: light-dark(#325c87, #8ec3ff);
+}
+.compose .files button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 0;
+}
+.compose .format {
+  min-height: 45px;
+}
+.compose .format select {
+  height: 34px;
+  border: 1px solid light-dark(#c6ced9, #3a4049);
+  background: var(--surface);
+  width: 99px;
+}
+.compose .format select + select {
+  width: 56px;
+}
+.group-tools {
+  gap: 1px;
+}
+.group-tools button {
+  height: 28px;
+  width: 26px;
+  justify-content: center;
+  padding: 0;
+}
+.group-tools svg {
+  width: 14px;
+  height: 14px;
+}
+.group-tools .ForeColor {
+  text-decoration: underline 3px #c00000;
+}
+.group-tools .HiliteColor {
+  background: light-dark(#fff099, #755824);
+}
+.writing {
+  display: flex;
+  flex: 1;
+  min-height: 85px;
+}
+.paper {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.paper > div {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.compose .editor {
+  padding: 16px;
+  flex: 1;
+  min-height: 235px;
+  outline: none;
+  font-size: var(--message-size);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.compose .editor:has(+ .original) {
+  flex: none;
+  min-height: 4.5em;
+}
+.original {
+  border: 0;
+  border-top: 1px solid light-dark(#bfcbd8, #3a4049);
+  margin: 0 16px 16px;
+  padding: 10px 0 0;
+  font-size: var(--message-size);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.original .original,
+.body > .original {
+  margin: 16px 0;
+}
+.editor table {
+  border-collapse: collapse;
+}
+.editor :is(td, th) {
+  border: 1px solid light-dark(#bbc8d6, #3a4049);
+  padding: 3px;
+}
+:is(.editor, .rich) font[size='3'] {
+  font-size: var(--message-size);
+}
+.compose footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 10px;
+  height: 28px;
+  color: light-dark(#52657a, #aeb8c6);
+  background: light-dark(#f1f4f8, #323842);
+  border-top: 1px solid var(--rule);
+}
+.compose footer select {
+  padding: 2px;
+}
+.compose .ai-last {
+  white-space: nowrap;
+  padding: 2px 6px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.ai-last svg {
+  color: var(--blue);
+  vertical-align: middle;
+}
+@media (max-width: 640px) {
+  .ai-last span {
+    display: none;
+  }
+}
+.ai-usage {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--wash);
+  font-variant-numeric: tabular-nums;
+}
+.ai-usage div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ai-usage summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+.ai-usage details div {
+  font-size: 0.9em;
+  margin-top: 4px;
+}
+@media (max-width: 540px) {
+  .compose {
+    min-height: 570px;
+  }
+  .compose .field {
+    gap: 4px;
+    margin-inline: 7px;
+  }
+  .field > span {
+    width: 46px;
+  }
+  .commands button,
+  .compose-menu button {
+    padding-inline: 4px;
+  }
+  .compose-menu .drop:nth-last-child(-n + 2) .popup {
+    right: 0;
+    left: auto;
+  }
+}
+.addresses {
+  gap: 9px;
+}
+:is(.editor, .rich) font[size='1'] {
+  font-size: 8pt;
+}
+:is(.editor, .rich) font[size='2'] {
+  font-size: 10pt;
+}
+:is(.editor, .rich) font[size='4'] {
+  font-size: 14pt;
+}
+:is(.editor, .rich) font[size='5'] {
+  font-size: 18pt;
+}
+:is(.editor, .rich) font[size='6'] {
+  font-size: 24pt;
+}
+:is(.editor, .rich) font[size='7'] {
+  font-size: 36pt;
+}
+
+.compose:has(.assist) {
+  overflow: auto;
+}
+.assist {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  background: light-dark(#f2f7fd, #1f2630);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--toolbar-size);
+}
+.ai-prompt {
+  position: relative;
+  width: 100%;
+}
+.ai-prompt textarea {
+  display: block;
+  width: 100%;
+  max-height: 47dvh;
+  resize: none;
+  font:
+    1rem/1.45 'Segoe UI',
+    sans-serif;
+  padding: 10px 36px 10px 12px;
+  color: inherit;
+  background: light-dark(white, #191e25);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ai-prompt textarea:focus {
+  outline: 1px solid var(--blue);
+}
+.ai-prompt button {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+}
+.assist label,
+.ai-actions,
+.ai-settings h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.assist select {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.settings .settings-close {
+  float: right;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: -8px -8px 0 8px;
+  border-radius: 4px;
+}
+.settings .settings-close:hover {
+  background: var(--select);
+}
+.ai-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.ai-actions .ai-primary {
+  background: #1768b4;
+  color: white;
+  padding: 7px 12px;
+  gap: 8px;
+  border-radius: 4px;
+}
+.ai-actions .ai-primary:hover {
+  background: #135595;
+}
+.ai-settings h2 {
+  margin: 0 0 16px;
+}
+.ai-settings small {
+  line-height: 1.5;
+}
+.ai-settings::backdrop {
+  background: #0005;
+}
+.assist [role='alert'] {
+  width: 100%;
+  color: light-dark(#a22624, #ffa7a7);
+}

@@ -1,0 +1,479 @@
+import React, { useState, useRef, useEffect } from 'react'
+import { clean } from './MessageBody'
+import { Maximize2, Minimize2, Settings, Sparkles } from 'lucide-react'
+import {
+  AiSettings,
+  defaults,
+  ModelFields,
+  resolveOptions,
+  useModels,
+} from './AiSettings'
+import { splitAddresses, valid } from './Recipients'
+
+const fields = ['To', 'Cc', 'Bcc']
+const key = (s) => s.toLowerCase()
+
+function context(mail, pending, accounts, directory, instruction, include) {
+  const draft = { from: accounts[mail.account], subject: mail.subject }
+  for (const field of fields) {
+    const list = splitAddresses([mail[key(field)], pending[field]].join(','))
+    if (!list.every(valid))
+      throw Error('Finish entering the ' + field + ' address first.')
+    draft[key(field)] = list
+  }
+  const conversation = []
+  for (let m = include && mail.quote; m; m = m.quote) {
+    const { from, to, cc, date, subject, body, html } = m
+    conversation.unshift({
+      from,
+      to,
+      cc,
+      date,
+      subject,
+      body: body || clean(html || ''),
+    })
+  }
+  const contacts = {}
+  const words = new Set(
+    key(instruction)
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((w) => w.length >= 3),
+  )
+  for (const [email, name] of Object.entries(directory)) {
+    if (
+      valid(email) &&
+      key(email.split('@')[0] + ' ' + name)
+        .split(/[^\p{L}\p{N}]+/u)
+        .some((w) => words.has(w))
+    )
+      contacts[email] = name
+    if (Object.keys(contacts).length >= 30) break
+  }
+  return { instruction, draft, accounts, contacts, conversation }
+}
+
+function validate(result, request) {
+  if (result?.error) throw Error(String(result.error))
+  const { accounts, contacts, draft, instruction, conversation } = request
+  const known = new Set(
+    [
+      ...accounts,
+      ...Object.keys(contacts),
+      ...draft.to,
+      ...draft.cc,
+      ...draft.bcc,
+      ...conversation.flatMap((m) =>
+        [m.from, m.to, m.cc].flatMap(splitAddresses),
+      ),
+      ...(instruction.match(/[\w.+%-]+@[\w.-]+\.[a-z]+/gi) || []),
+    ].map(key),
+  )
+  const changes = {}
+  for (const [name, value] of Object.entries(result || {})) {
+    if (name === 'from' && accounts.includes(value))
+      changes.account = accounts.indexOf(value)
+    else if (
+      name === 'subject' &&
+      typeof value === 'string' &&
+      !/[\r\n]/.test(value)
+    )
+      changes.subject = value
+    else if (
+      ['to', 'cc', 'bcc'].includes(name) &&
+      Array.isArray(value) &&
+      value.every((v) => typeof v === 'string' && valid(v) && known.has(key(v)))
+    )
+      changes[name] = [...new Set(value)].join(', ')
+    else if (
+      (name === 'bodyHtml' ||
+        (name === 'insertHtml' &&
+          request.cursor != null &&
+          request.selection === '')) &&
+      typeof value === 'string' &&
+      (!value || clean(value))
+    )
+      changes[name] = clean(value)
+    else
+      throw Error(
+        'Could not verify ' + name + '. Check the instruction and addresses.',
+      )
+  }
+  if (!Object.keys(changes).length) throw Error('No changes suggested.')
+  if ('insertHtml' in changes && 'bodyHtml' in changes)
+    throw Error('Conflicting body edits. Try again.')
+  return changes
+}
+
+function bodyTarget(editor) {
+  const selection = editor.ownerDocument.getSelection()
+  if (!selection.rangeCount) return null
+  const range = selection.getRangeAt(0)
+  if (!editor.contains(range.commonAncestorContainer)) return null
+  return {
+    field: 'Message body',
+    range: range.cloneRange(),
+    html: editor.innerHTML,
+  }
+}
+
+// Use the popup's highlight registry. Never add markers to the saved HTML.
+function BodyMarker({ range, editor }) {
+  const caret = useRef()
+  useEffect(() => {
+    const doc = editor.current.ownerDocument
+    const win = doc.defaultView
+    if (!range.collapsed) {
+      if (!win.CSS.highlights) return
+      win.CSS.highlights.set('assist', new win.Highlight(range))
+      return () => win.CSS.highlights.delete('assist')
+    }
+    const paper = editor.current.closest('.paper')
+    const marker = caret.current
+    function position() {
+      const bounds = paper.getBoundingClientRect()
+      const rect =
+        range.getClientRects()[0] ??
+        range.startContainer.getBoundingClientRect?.()
+      marker.hidden =
+        !rect ||
+        rect.top < bounds.top ||
+        rect.top >= bounds.bottom ||
+        doc.activeElement === editor.current
+      if (!marker.hidden)
+        Object.assign(marker.style, {
+          left: rect.left + 'px',
+          top: rect.top + 'px',
+          height: Math.min(rect.height || 18, 24) + 'px',
+        })
+    }
+    const observer = new win.ResizeObserver(position)
+    observer.observe(paper)
+    doc.addEventListener('scroll', position, true)
+    doc.addEventListener('focusin', position)
+    position()
+    return () => {
+      observer.disconnect()
+      doc.removeEventListener('scroll', position, true)
+      doc.removeEventListener('focusin', position)
+    }
+  }, [range, editor])
+  return (
+    <small>
+      {range.collapsed ? 'Cursor saved' : 'Selected text'}
+      <i hidden ref={caret} className="ai-caret" />
+    </small>
+  )
+}
+
+export function useAssist({
+  service,
+  accounts,
+  directory,
+  mail,
+  pending,
+  bcc,
+  editor,
+  edit,
+  finishing,
+  update,
+  type,
+  toggle,
+}) {
+  const [target, open] = useState(null)
+  const [options, setOptions] = useState(null)
+  const [settings, showSettings] = useState(false)
+  const [expanded, expand] = useState(
+    () => localStorage.getItem('aiExpanded') === 'true',
+  )
+  const models = useModels(service, !!target)
+  const preferences = options ?? defaults()
+  const { include, model, effort } = resolveOptions(models, preferences)
+  const [working, work] = useState(false)
+  const [lastRequest, setLastRequest] = useState(null)
+  const [error, fail] = useState('')
+  const active = useRef(null),
+    past = useRef([]),
+    future = useRef([])
+  useEffect(() => () => active.current?.abort(), [])
+  const visible = !!target
+  const tracking = useRef(false)
+  useEffect(() => {
+    if (!visible) return
+    tracking.current = true
+    const body = editor.current
+    const doc = body.ownerDocument
+    function remember(e) {
+      if (
+        !tracking.current ||
+        active.current ||
+        (e.type !== 'blur' && doc.activeElement !== body)
+      )
+        return
+      const next = bodyTarget(body)
+      if (next) open(next)
+    }
+    doc.addEventListener('selectionchange', remember)
+    body.addEventListener('blur', remember)
+    return () => {
+      doc.removeEventListener('selectionchange', remember)
+      body.removeEventListener('blur', remember)
+    }
+  }, [visible, editor])
+  function show() {
+    const doc = editor.current.ownerDocument
+    const body =
+      doc.activeElement === editor.current ? bodyTarget(editor.current) : null
+    open(
+      body ?? { field: doc.activeElement.getAttribute('aria-label') || 'Body' },
+    )
+    fail('')
+  }
+  function close(restore = target.range) {
+    tracking.current = false
+    active.current?.abort()
+    active.current = null
+    work(false)
+    open(null)
+    const body = editor.current
+    if (!body) return
+    body.focus()
+    if (restore && body.contains(restore.commonAncestorContainer)) {
+      const selection = body.ownerDocument.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(restore)
+    }
+  }
+  function snapshot() {
+    const { account, to, cc, bcc: hidden, subject } = mail
+    return {
+      values: { account, to, cc, bcc: hidden, subject },
+      pending,
+      bcc,
+      html: editor.current.innerHTML,
+    }
+  }
+  function apply(state) {
+    if (editor.current.innerHTML !== state.html)
+      editor.current.innerHTML = state.html
+    type(state.pending)
+    toggle(state.bcc)
+    update(state.values)
+  }
+  function history(redo) {
+    const source = redo ? future.current : past.current
+    const step = source.at(-1)
+    // Leave newer manual edits to the browser until we reach the AI edit.
+    if (
+      !step ||
+      JSON.stringify(snapshot()) !==
+        JSON.stringify(step[redo ? 'before' : 'after'])
+    )
+      return false
+    apply(step[redo ? 'after' : 'before'])
+    ;(redo ? past.current : future.current).push(source.pop())
+    return true
+  }
+  async function submit(e) {
+    e.preventDefault()
+    const instruction = e.currentTarget.elements.instruction.value.trim()
+    if (!instruction || active.current || !models) return
+    const controller = new AbortController()
+    active.current = controller
+    work(true)
+    fail('')
+    try {
+      const before = snapshot(),
+        version = edit.current
+      const request = context(
+        mail,
+        pending,
+        accounts,
+        directory,
+        instruction,
+        include,
+      )
+      request.draft.bodyHtml = clean(before.html)
+      request.focusedField = target.field
+      const range = target.range
+      if (range) {
+        if (target.html !== before.html)
+          throw Error('Draft changed. Reopen AI Assist.')
+        const prefix = range.cloneRange()
+        prefix.selectNodeContents(editor.current)
+        prefix.setEnd(range.startContainer, range.startOffset)
+        request.cursor = prefix.toString().length
+        request.selection = range.toString()
+        request.beforeCursor = prefix.toString().slice(-160)
+        const suffix = range.cloneRange()
+        suffix.selectNodeContents(editor.current)
+        suffix.setStart(range.endContainer, range.endOffset)
+        request.afterSelection = suffix.toString().slice(0, 160)
+      }
+      const result = await service.api(
+        'ai/edit?' + new URLSearchParams({ model, effort }),
+        {
+          method: 'POST',
+          body: request,
+          signal: controller.signal,
+        },
+      )
+      if (controller.signal.aborted || finishing.current) return
+      setLastRequest({
+        usage: result?.usage,
+        model: models.find((m) => m.id === model)?.name || 'Codex default',
+        effort,
+      })
+      if (edit.current !== version)
+        throw Error('Draft changed. Reopen AI Assist to try again.')
+      const { bodyHtml, insertHtml, ...values } = validate(
+        result?.edit ?? result,
+        request,
+      )
+      const next = { ...pending }
+      for (const field of fields) if (key(field) in values) next[field] = ''
+      let content = bodyHtml ?? before.html
+      if (
+        insertHtml !== undefined ||
+        (bodyHtml !== undefined && request.selection)
+      ) {
+        const fragment = range.createContextualFragment(insertHtml ?? bodyHtml)
+        const last = fragment.lastChild
+        range.deleteContents()
+        range.insertNode(fragment)
+        if (last) range.setStartAfter(last)
+        range.collapse(true)
+        content = editor.current.innerHTML
+      }
+      const after = {
+        values: { ...before.values, ...values },
+        pending: next,
+        bcc: bcc || !!values.bcc,
+        html: content,
+      }
+      apply(after)
+      after.html = editor.current.innerHTML
+      past.current.push({ before, after })
+      if (past.current.length > 20) past.current.shift()
+      future.current = []
+      close(bodyHtml !== undefined && !request.selection ? null : range)
+    } catch (err) {
+      if (!controller.signal.aborted) fail(err.message)
+    } finally {
+      if (active.current === controller) {
+        active.current = null
+        work(false)
+      }
+    }
+  }
+  function keyboard(e) {
+    if (!service) return
+    if (target && e.key === 'Escape') {
+      e.preventDefault()
+      close()
+      return
+    }
+    if (!e.ctrlKey) return
+    const k = key(e.key)
+    if (k === 'k') {
+      e.preventDefault()
+      if (!target) show()
+      else
+        editor.current.ownerDocument.querySelector('.assist textarea')?.focus()
+    }
+    if (!target && ['z', 'y'].includes(k) && history(k === 'y' || e.shiftKey))
+      e.preventDefault()
+  }
+  const bar = (
+    <>
+      {target && (
+        <form className="assist" onSubmit={submit}>
+          <div className="ai-prompt">
+            <textarea
+              rows={expanded ? 12 : 5}
+              onKeyDown={(e) => {
+                if (
+                  e.ctrlKey &&
+                  e.key === 'Enter' &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault()
+                  e.currentTarget.form.requestSubmit()
+                }
+              }}
+              autoFocus
+              name="instruction"
+              aria-label="AI instruction"
+              placeholder="Ask Codex to edit this draft…"
+              readOnly={working}
+            />
+            <button
+              type="button"
+              title={expanded ? 'Collapse prompt' : 'Expand prompt'}
+              onClick={() => {
+                localStorage.setItem('aiExpanded', String(!expanded))
+                expand(!expanded)
+              }}
+            >
+              {expanded ? <Minimize2 /> : <Maximize2 />}
+            </button>
+          </div>
+          {target.range && <BodyMarker range={target.range} editor={editor} />}
+          <ModelFields
+            models={models}
+            value={preferences}
+            onChange={setOptions}
+            disabled={working}
+          />
+          {mail.quote && (
+            <label>
+              <input
+                type="checkbox"
+                checked={include}
+                disabled={working}
+                onChange={(e) =>
+                  setOptions({ ...preferences, include: e.target.checked })
+                }
+              />
+              Include conversation
+            </label>
+          )}
+          <button
+            type="button"
+            disabled={working}
+            title="AI Assist settings"
+            onClick={() => showSettings(true)}
+          >
+            <Settings />
+          </button>
+          <div className="ai-actions">
+            <button type="button" onClick={() => close()}>
+              Cancel
+            </button>
+            <button className="ai-primary" disabled={working || !models}>
+              <Sparkles />
+              {working ? 'Writing…' : 'Apply'} <small>Ctrl ↵</small>
+            </button>
+          </div>
+          {error && <span role="alert">{error}</span>}
+        </form>
+      )}
+      {settings && (
+        <AiSettings
+          service={service}
+          close={(next) => {
+            if (next) setOptions(next)
+            showSettings(false)
+          }}
+        />
+      )}
+    </>
+  )
+  return {
+    show,
+    bar,
+    keyboard,
+    history,
+    lastRequest,
+    openSettings: () => showSettings(true),
+  }
+}
