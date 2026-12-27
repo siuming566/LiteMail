@@ -298,10 +298,6 @@
   display: flex;
   justify-content: space-between;
 }
-.tools button.ai-toggle.active {
-  background: var(--select);
-  color: var(--blue);
-}
 .ai-toggle-dot {
   width: 6px;
   height: 6px;

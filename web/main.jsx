@@ -867,11 +867,7 @@ function App({ initial, service, records = [], test }) {
           </button>
           <i />
           <button
-            className={
-              service
-                ? 'ai-toggle' + (aiOpen ? ' active' : '')
-                : 'placeholder'
-            }
+            className={service ? 'ai-toggle' : 'placeholder'}
             disabled={!service}
             aria-pressed={service ? aiOpen : undefined}
             title={
