@@ -181,6 +181,7 @@ export function loadAiState(scope = serviceScope()) {
       surfaces: {
         chat: seedSurface,
         composer: JSON.parse(JSON.stringify(seedSurface)),
+        automation: emptySurface(),
       },
     }
     try {
@@ -201,6 +202,7 @@ export function loadAiState(scope = serviceScope()) {
       surfaces: {
         chat: emptySurface(),
         composer: emptySurface(),
+        automation: emptySurface(),
       },
     }
   }
@@ -209,6 +211,7 @@ export function loadAiState(scope = serviceScope()) {
     surfaces: {
       chat: normalizeSurface(saved?.surfaces?.chat),
       composer: normalizeSurface(saved?.surfaces?.composer),
+      automation: normalizeSurface(saved?.surfaces?.automation),
     },
   }
 }
@@ -227,6 +230,7 @@ export function savePreferences(nextPrefs, scope = serviceScope()) {
         surfaces: {
           chat: emptySurface(),
           composer: emptySurface(),
+          automation: emptySurface(),
         },
       }
   try {
@@ -310,6 +314,7 @@ export function getEligibleEntries(catalog, surface) {
   return (catalog?.entries || []).filter((entry) => {
     const conn = byId.get(entry.connectionId)
     if (!conn || !conn.enabled) return false
+    if (surface === 'automation') return entry.automationEligible === true
     return surface === 'chat'
       ? entry.chatEligible !== false
       : entry.composerEligible !== false
@@ -325,6 +330,19 @@ export function resolveSurfaceSelection(catalog, surfaceState, surface) {
 
   if (!sel || (!sel.connectionId && !sel.legacyModel)) {
     if (!catalog) return { status: 'loading' }
+    if (surface === 'automation') {
+      if (eligible.length === 0) {
+        return {
+          status: 'empty',
+          reason:
+            'No HTTP or Ollama models available. Add an OpenAI-compatible, Anthropic, or Ollama provider in Settings. CLI providers are unavailable for unattended automation.',
+        }
+      }
+      return {
+        status: 'needs_choice',
+        reason: 'Choose an HTTP or Ollama model for automation.',
+      }
+    }
     const codex = byConnId.get('builtin-codex')
     if (codex?.enabled) {
       const codexEntries = eligible.filter((e) => e.connectionId === 'builtin-codex')

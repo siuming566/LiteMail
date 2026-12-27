@@ -53,6 +53,8 @@ import Attachment, { InlineImage } from './Attachment'
 import { SaveAll } from './AttachmentExport'
 import { Body } from './MessageBody'
 import Drop from './Drop'
+import { useActivityMailbox } from './useActivityMailbox'
+import AiRulesDialog from './AiRulesDialog'
 import './style.css'
 
 const AiChat = lazy(() => import('./AiChat'))
@@ -154,6 +156,12 @@ function App({ initial, service, records = [], test }) {
   const [saved] = useState(() => (service ? restoreView(records) : {}))
   const [account, choose] = useState(saved.account ?? -1),
     [folder, open] = useState(saved.folder ?? 'Inbox')
+  const [activityView, setActivityView] = useState(false)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [returnToActivity, setReturnToActivity] = useState(null)
+  const [linkedUnavailable, setLinkedUnavailable] = useState(null)
+  const rowsRef = useRef(null)
+  const restoreScrollRef = useRef(null)
   const [expanded, expand] = useState(() =>
       saved.expanded ? records.map((r) => !!saved.expanded[r.id]) : [true],
     ),
@@ -192,7 +200,16 @@ function App({ initial, service, records = [], test }) {
     records,
     { account, folder, q, unread, sort },
     id,
+    activityView,
   )
+  const activity = useActivityMailbox(service, activityView, {
+    q,
+    unread,
+    sort,
+  })
+  const activityUnread = activityView
+    ? activity.unreadCount
+    : remote.activityUnread || 0
   const identity = service
     ? remote.identity
     : { accounts: samples, address: demoAddress }
@@ -222,42 +239,50 @@ function App({ initial, service, records = [], test }) {
     )
   }, [service, remote.records, account, folder, fav, unread, sort, expanded])
   const messages = service ? remote.messages : data.messages
-  const visible = service
-    ? messages
-    : messages
-        .filter((m) => {
-          if (unread && !m.unread) return false
-          if (q)
-            return [
-              m.name,
-              m.from,
-              m.to,
-              m.subject,
-              m.body,
-              m.cc,
-              m.bcc,
-              ...m.files.map((f) => f.name),
-            ]
-              .join(' ')
-              .toLowerCase()
-              .includes(q)
-          if (account !== -1 && m.account !== account) return false
-          return folder === 'Flagged'
-            ? m.flagged && m.folder !== 'Trash'
-            : m.folder === folder
-        })
-        .sort((a, b) =>
-          sort === 'By sender'
-            ? sender(a).localeCompare(sender(b))
-            : sort === 'Oldest first'
-              ? a.date - b.date
-              : b.date - a.date,
-        )
-  const current = service
-    ? remote.current
-    : visible.find((m) => m.id === id) || visible[0]
-  const ready = service ? remote.ready : !!current
-  const draft = service && current?.folder === 'Drafts'
+  const visible = activityView
+    ? activity.activities
+    : service
+      ? messages
+      : messages
+          .filter((m) => {
+            if (unread && !m.unread) return false
+            if (q)
+              return [
+                m.name,
+                m.from,
+                m.to,
+                m.subject,
+                m.body,
+                m.cc,
+                m.bcc,
+                ...m.files.map((f) => f.name),
+              ]
+                .join(' ')
+                .toLowerCase()
+                .includes(q)
+            if (account !== -1 && m.account !== account) return false
+            return folder === 'Flagged'
+              ? m.flagged && m.folder !== 'Trash'
+              : m.folder === folder
+          })
+          .sort((a, b) =>
+            sort === 'By sender'
+              ? sender(a).localeCompare(sender(b))
+              : sort === 'Oldest first'
+                ? a.date - b.date
+                : b.date - a.date,
+          )
+  const current = activityView
+    ? activity.current
+    : service
+      ? remote.current
+      : visible.find((m) => m.id === id) || visible[0]
+  const ready = activityView
+    ? activity.ready
+    : service
+      ? remote.ready
+      : !!current
+  const draft = !activityView && service && current?.folder === 'Drafts'
   const count = service
     ? remote.count
     : (i) =>
@@ -269,11 +294,13 @@ function App({ initial, service, records = [], test }) {
   useEffect(() => {
     window.chrome?.webview?.postMessage('unread:' + unreadTotal)
   }, [unreadTotal])
-  const heading = q
-    ? 'Search results'
-    : account === -1 && folder === 'Inbox'
-      ? 'All inboxes'
-      : folder
+  const heading = activityView
+    ? 'AI Activity'
+    : q
+      ? 'Search results'
+      : account === -1 && folder === 'Inbox'
+        ? 'All inboxes'
+        : folder
   const allFolders = (i) => [
     ...folders,
     ...(service ? remote.records[i]?.folders || [] : data.custom[i]),
@@ -308,6 +335,9 @@ function App({ initial, service, records = [], test }) {
     return () => window.removeEventListener('keydown', key)
   }, [])
   function go(i, f) {
+    setActivityView(false)
+    setLinkedUnavailable(null)
+    setReturnToActivity(null)
     choose(i)
     open(f)
     select(null)
@@ -318,6 +348,65 @@ function App({ initial, service, records = [], test }) {
     collapse([])
     view('list')
   }
+  function openActivityView(restore = null) {
+    setActivityView(true)
+    setLinkedUnavailable(null)
+    setSelected([])
+    anchor.current = null
+    collapse([])
+    if (restore) {
+      activity.setSelectedId(restore.activityId)
+      search(restore.query ?? '')
+      filter(!!restore.unread)
+      order(restore.sort || sorts[0])
+      restoreScrollRef.current = restore.scrollTop ?? 0
+    } else {
+      setReturnToActivity(null)
+      search('')
+      filter(false)
+      view('list')
+    }
+    activity.refresh()
+  }
+  async function openActivityLink(link) {
+    if (!service || !link) return
+    const snapshot = {
+      activityId: activity.current?.id || null,
+      scrollTop: rowsRef.current?.scrollTop || 0,
+      query,
+      unread,
+      sort,
+    }
+    setReturnToActivity(snapshot)
+    setActivityView(false)
+    setLinkedUnavailable(null)
+    const idx = link.account
+      ? remote.records.findIndex((r) => r.id === link.account)
+      : -1
+    if (idx >= 0) choose(idx)
+    if (link.folder) open(link.folder)
+    search('')
+    try {
+      await service.detail(link.messageId)
+      select(link.messageId)
+      setSelected([link.messageId])
+      view('reader')
+    } catch {
+      select(null)
+      setLinkedUnavailable({
+        label: link.label || 'Linked message',
+        accountIndex: idx,
+        fallbackQuery: link.fallbackQuery || link.label || '',
+      })
+      view('reader')
+    }
+  }
+  useEffect(() => {
+    if (activityView && restoreScrollRef.current !== null && rowsRef.current) {
+      rowsRef.current.scrollTop = restoreScrollRef.current
+      restoreScrollRef.current = null
+    }
+  }, [activityView, activity.activities])
   async function command(path, body, msg, method = 'POST') {
     try {
       await service.api(path, { method, body })
@@ -487,6 +576,7 @@ function App({ initial, service, records = [], test }) {
   // Count only time when the loaded message is actually visible in the reader.
   useEffect(() => {
     if (
+      activityView ||
       !ready ||
       !current?.unread ||
       current.folder === 'Drafts' ||
@@ -512,23 +602,51 @@ function App({ initial, service, records = [], test }) {
       document.removeEventListener('visibilitychange', schedule)
       window.removeEventListener('resize', schedule)
     }
-  }, [current?.id, current?.unread, current?.folder, ready, pane])
+  }, [activityView, current?.id, current?.unread, current?.folder, ready, pane])
   const read = () => {
+    if (activityView) {
+      if (current)
+        activity
+          .patchActivity(current.id, { unread: !current.unread })
+          .catch(() => flash('Could not update report'))
+      return
+    }
     if (!current.unread) keepUnread.current = current.id
     patch(current, { unread: !current.unread })
   }
-  const flag = () => patch(current, { flagged: !current.flagged })
-  const edit = draft
-    ? []
-    : [
-        [current?.unread ? 'Mark as read' : 'Mark as unread', current && read],
-        [current?.flagged ? 'Remove flag' : 'Flag message', current && flag],
-      ]
+  const flag = () => {
+    if (activityView) {
+      if (current)
+        activity
+          .patchActivity(current.id, { flagged: !current.flagged })
+          .catch(() => flash('Could not update report'))
+      return
+    }
+    patch(current, { flagged: !current.flagged })
+  }
+  const removeActivity = () => {
+    if (!current) return
+    activity
+      .deleteActivity(current.id)
+      .then(() => flash('Report deleted'))
+      .catch(() => flash('Could not delete report'))
+  }
+  const edit =
+    draft
+      ? []
+      : [
+          [current?.unread ? 'Mark as read' : 'Mark as unread', current && read],
+          [current?.flagged ? 'Remove flag' : 'Flag message', current && flag],
+        ]
   const actions = ['Reply', 'Reply all', 'Forward'].map((s) => [
     s,
-    ready && !draft ? () => start(s) : undefined,
+    !activityView && ready && !draft ? () => start(s) : undefined,
   ])
   const sync = async () => {
+    if (activityView) {
+      activity.refresh()
+      return flash('Activity refreshed')
+    }
     if (service) return command('sync', undefined, 'Sync requested')
     try {
       const saved = await get('mail')
@@ -551,6 +669,14 @@ function App({ initial, service, records = [], test }) {
     menu({ x: e.clientX, y: e.clientY, account: i, custom, ids })
   }
   function contextItems() {
+    if (activityView && !context.account && !context.custom) {
+      if (!current) return [['Open Rules', () => setRulesOpen(true)]]
+      return [
+        [current.unread ? 'Mark as read' : 'Mark as unread', read],
+        [current.flagged ? 'Remove flag' : 'Flag report', flag],
+        ['Delete report', removeActivity],
+      ]
+    }
     const i = context.account
     const custom = context.custom
     if (custom) {
@@ -653,7 +779,9 @@ function App({ initial, service, records = [], test }) {
         onContextMenu={(e) =>
           contextAt(e, null, i, service && !Object.hasOwn(icons, f) && f)
         }
-        className={!q && account === i && folder === f ? 'selected' : ''}
+        className={
+          !activityView && !q && account === i && folder === f ? 'selected' : ''
+        }
         onClick={() => go(i, f)}
       >
         <Icon data-folder={f} />
@@ -662,13 +790,16 @@ function App({ initial, service, records = [], test }) {
       </button>
     )
   }
-  const groups = Object.groupBy(visible, (m) =>
-    sort === 'By sender'
-      ? 'Messages'
-      : day(m.date) === day(Date.now())
+  const groups = Object.groupBy(visible, (m) => {
+    const stamp = activityView ? m.created : m.date
+    return sort === 'By sender'
+      ? activityView
+        ? 'Reports'
+        : 'Messages'
+      : day(stamp) === day(Date.now())
         ? 'Today'
-        : day(m.date),
-  )
+        : day(stamp)
+  })
   const m = current
   const [appearance, setAppearance] = useState({})
   const [newsletter, setNewsletter] = useState(null)
@@ -805,63 +936,84 @@ function App({ initial, service, records = [], test }) {
           >
             <Menu />
           </button>
-          <div className="split">
-            <button onClick={() => start()}>
-              <Plus />
-              New mail
-            </button>
-            <Drop
-              label="Choose sending mailbox"
-              disabled={!accounts.length}
-              items={accounts.map((name, i) => [name, () => start(null, i)])}
+          {activityView ? (
+            <button
+              className="primary"
+              onClick={() => setRulesOpen(true)}
+              title="Open AI Rules"
             >
-              <ChevronDown />
-            </Drop>
-          </div>
-          <i />
-          {actions.map(([label, fn], i) => {
-            const Icon = [Reply, ReplyAll, Forward][i]
-            return (
-              <button key={label} title={label} disabled={!fn} onClick={fn}>
-                <Icon />
-                <span>{label}</span>
+              <Sparkle />
+              Rules
+            </button>
+          ) : (
+            <div className="split">
+              <button onClick={() => start()}>
+                <Plus />
+                New mail
               </button>
-            )
-          })}
+              <Drop
+                label="Choose sending mailbox"
+                disabled={!accounts.length}
+                items={accounts.map((name, i) => [name, () => start(null, i)])}
+              >
+                <ChevronDown />
+              </Drop>
+            </div>
+          )}
           <i />
+          {!activityView &&
+            actions.map(([label, fn], i) => {
+              const Icon = [Reply, ReplyAll, Forward][i]
+              return (
+                <button key={label} title={label} disabled={!fn} onClick={fn}>
+                  <Icon />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+          {!activityView && <i />}
           <button
-            disabled={!m || draft || m.folder === 'Trash'}
-            title="Delete"
-            onClick={() => move('Trash')}
+            disabled={
+              activityView ? !current : !m || draft || m.folder === 'Trash'
+            }
+            title={activityView ? 'Delete report' : 'Delete'}
+            onClick={() => (activityView ? removeActivity() : move('Trash'))}
           >
             <Trash2 />
             <span>Delete</span>
           </button>
-          <button
-            disabled={!m || m.folder === 'Archive' || m.folder === 'Drafts'}
-            title="Archive"
-            onClick={() => move('Archive')}
-          >
-            <Archive />
-            <span>Archive</span>
-          </button>
-          <Drop
-            label="Move"
-            disabled={!m || draft}
-            items={
-              m
-                ? allFolders(m.account)
-                    .filter((f) => f !== m.folder && f !== 'Drafts')
-                    .map((f) => [f, () => move(f)])
-                : []
-            }
-          >
-            <Folder />
-            <span>Move</span>
-            <ChevronDown />
-          </Drop>
+          {!activityView && (
+            <>
+              <button
+                disabled={!m || m.folder === 'Archive' || m.folder === 'Drafts'}
+                title="Archive"
+                onClick={() => move('Archive')}
+              >
+                <Archive />
+                <span>Archive</span>
+              </button>
+              <Drop
+                label="Move"
+                disabled={!m || draft}
+                items={
+                  m
+                    ? allFolders(m.account)
+                        .filter((f) => f !== m.folder && f !== 'Drafts')
+                        .map((f) => [f, () => move(f)])
+                    : []
+                }
+              >
+                <Folder />
+                <span>Move</span>
+                <ChevronDown />
+              </Drop>
+            </>
+          )}
           <i />
-          <button title="Refresh local mail" onClick={sync}>
+          <button
+            title={activityView ? 'Refresh activity' : 'Refresh local mail'}
+            onClick={sync}
+          >
             <RefreshCw className="sync-icon" />
             <span>Sync</span>
           </button>
@@ -900,8 +1052,22 @@ function App({ initial, service, records = [], test }) {
             <button className="section" onClick={() => favourites(!fav)}>
               {fav ? <ChevronDown /> : <ChevronRight />}Favourites
             </button>
-            {fav &&
-              ['Inbox', 'Flagged', 'Drafts', 'Sent'].map((f) => nav(-1, f))}
+            {fav && (
+              <>
+                {['Inbox', 'Flagged', 'Drafts', 'Sent'].map((f) => nav(-1, f))}
+                {service && (
+                  <button
+                    key="__ai_activity__"
+                    className={activityView ? 'selected' : ''}
+                    onClick={() => openActivityView()}
+                  >
+                    <Sparkle />
+                    <span>AI Activity</span>
+                    {activityUnread > 0 && <b>{activityUnread}</b>}
+                  </button>
+                )}
+              </>
+            )}
             {accounts.map((a, i) => (
               <div
                 className="account"
@@ -955,7 +1121,9 @@ function App({ initial, service, records = [], test }) {
                 </Drop>
               </div>
             </div>
-            {service && (remote.online.status || remote.online.label) && (
+            {service &&
+              !activityView &&
+              (remote.online.status || remote.online.label) && (
               <div className="discovery">
                 <small role="status">{remote.online.status}</small>
                 {remote.online.label && (
@@ -965,7 +1133,7 @@ function App({ initial, service, records = [], test }) {
                 )}
               </div>
             )}
-            <div className="rows">
+            <div className="rows" ref={rowsRef}>
               {Object.entries(groups).map(([label, rows]) => (
                 <div key={label}>
                   <button
@@ -992,7 +1160,7 @@ function App({ initial, service, records = [], test }) {
                         className={
                           'row ' +
                           ((
-                            selected.length
+                            !activityView && selected.length
                               ? selected.includes(row.id)
                               : row.id === m?.id
                           )
@@ -1001,6 +1169,11 @@ function App({ initial, service, records = [], test }) {
                         }
                         key={row.id}
                         onClick={(e) => {
+                          if (activityView) {
+                            activity.setSelectedId(row.id)
+                            view('reader')
+                            return
+                          }
                           if (e.ctrlKey || e.metaKey || e.shiftKey) {
                             if (e.shiftKey && anchor.current) {
                               const a = visible.findIndex(
@@ -1037,11 +1210,16 @@ function App({ initial, service, records = [], test }) {
                         }}
                       >
                         <span className={row.unread ? 'dot' : ''} />
-                        <strong>{sender(row)}</strong>
+                        <strong>
+                          {activityView ? 'LiteMail AI' : sender(row)}
+                        </strong>
                         <small>
-                          {day(row.date) === day(Date.now())
-                            ? time(row.date)
-                            : new Date(row.date).toLocaleDateString('en-GB', {
+                          {day(activityView ? row.created : row.date) ===
+                          day(Date.now())
+                            ? time(activityView ? row.created : row.date)
+                            : new Date(
+                                activityView ? row.created : row.date,
+                              ).toLocaleDateString('en-GB', {
                                 day: 'numeric',
                                 month: 'short',
                                 year: 'numeric',
@@ -1050,7 +1228,9 @@ function App({ initial, service, records = [], test }) {
                         <span>{title(row)}</span>
                         <div>
                           {row.flagged && <Star fill="gold" />}
-                          {row.files.length > 0 && <Paperclip />}
+                          {!activityView && row.files?.length > 0 && (
+                            <Paperclip />
+                          )}
                         </div>
                         <MessagePreview row={row} />
                       </button>
@@ -1059,17 +1239,42 @@ function App({ initial, service, records = [], test }) {
               ))}
               {!m && (
                 <p className="empty">
-                  {service && remote.loading
-                    ? remote.failed
-                      ? 'Service unavailable'
-                      : 'Loading…'
-                    : q
-                      ? 'No matching mail'
-                      : 'No messages here'}
+                  {activityView
+                    ? activity.loading
+                      ? activity.failed
+                        ? 'Service unavailable'
+                        : 'Loading…'
+                      : q
+                        ? 'No matching reports'
+                        : 'No AI activity yet'
+                    : service && remote.loading
+                      ? remote.failed
+                        ? 'Service unavailable'
+                        : 'Loading…'
+                      : q
+                        ? 'No matching mail'
+                        : 'No messages here'}
                 </p>
               )}
             </div>
-            {service && (remote.offset > 0 || remote.more) && (
+            {activityView && (activity.offset > 0 || activity.more) && (
+              <div className="page">
+                <button
+                  disabled={!activity.offset}
+                  onClick={() => activity.setOffset(Math.max(0, activity.offset - 50))}
+                >
+                  Previous
+                </button>
+                {activity.offset / 50 + 1}
+                <button
+                  disabled={!activity.more}
+                  onClick={() => activity.setOffset(activity.offset + 50)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
+            {!activityView && service && (remote.offset > 0 || remote.more) && (
               <div className="page">
                 <button
                   disabled={!remote.offset}
@@ -1088,16 +1293,99 @@ function App({ initial, service, records = [], test }) {
             )}
           </section>
           <article
-            key={m?.id}
+            key={activityView ? 'activity-' + (m?.id || 'empty') : m?.id}
             onContextMenu={(e) => {
               if (!window.getSelection()?.toString()) contextAt(e, m)
             }}
           >
             <button className="mobile" onClick={() => view('list')}>
               <ArrowLeft />
-              Messages
+              {activityView ? 'Activity' : 'Messages'}
             </button>
-            {m && !ready ? (
+            {activityView ? (
+              m && !ready ? (
+                <p>
+                  {activity.detailError
+                    ? 'Could not load report. Try Sync.'
+                    : 'Loading…'}
+                </p>
+              ) : m ? (
+                <>
+                  <div className="subject">
+                    <h1>{m.subject || '(No subject)'}</h1>
+                    <button
+                      title={m.flagged ? 'Remove flag' : 'Flag report'}
+                      onClick={flag}
+                    >
+                      <Star fill={m.flagged ? 'gold' : 'none'} />
+                    </button>
+                    <button title="Delete report" onClick={removeActivity}>
+                      <Trash2 />
+                    </button>
+                  </div>
+                  <div className="person">
+                    <div className="avatar">AI</div>
+                    <strong>LiteMail AI</strong>
+                    <small className="push">
+                      {new Date(m.created).toLocaleString('en-GB', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}
+                    </small>
+                  </div>
+                  <div className="body light-paper">
+                    <p className="activity-body-text">{m.body}</p>
+                    {m.links?.length > 0 && (
+                      <div className="activity-links">
+                        {m.links.map((link, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="activity-link-btn"
+                            onClick={() => openActivityLink(link)}
+                          >
+                            {link.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="empty">No report selected</p>
+              )
+            ) : linkedUnavailable ? (
+              <>
+                <div className="activity-return-bar">
+                  <button
+                    type="button"
+                    onClick={() => openActivityView(returnToActivity)}
+                  >
+                    <ArrowLeft />
+                    Back to AI Activity
+                  </button>
+                </div>
+                <div className="empty">
+                  <p>Message unavailable</p>
+                  {linkedUnavailable.fallbackQuery && (
+                    <button
+                      type="button"
+                      className="activity-link-btn"
+                      onClick={() => {
+                        setLinkedUnavailable(null)
+                        setReturnToActivity(null)
+                        if (linkedUnavailable.accountIndex >= 0)
+                          choose(linkedUnavailable.accountIndex)
+                        search(linkedUnavailable.fallbackQuery)
+                        view('list')
+                      }}
+                    >
+                      Search for “{linkedUnavailable.fallbackQuery}”
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : m && !ready ? (
               <p>
                 {remote.detailError
                   ? 'Could not open message. Try Sync.'
@@ -1105,6 +1393,17 @@ function App({ initial, service, records = [], test }) {
               </p>
             ) : m ? (
               <>
+                {returnToActivity && (
+                  <div className="activity-return-bar">
+                    <button
+                      type="button"
+                      onClick={() => openActivityView(returnToActivity)}
+                    >
+                      <ArrowLeft />
+                      Back to AI Activity
+                    </button>
+                  </div>
+                )}
                 <div className="subject">
                   <h1>{title(m)}</h1>
                   {!draft && (
@@ -1281,6 +1580,22 @@ function App({ initial, service, records = [], test }) {
             position={context}
             close={() => menu(null)}
             items={contextItems()}
+          />
+        )}
+        {rulesOpen && service && (
+          <AiRulesDialog
+            service={service}
+            accounts={remote.records}
+            onClose={() => setRulesOpen(false)}
+            onManageProviders={() => {
+              setRulesOpen(false)
+              setSettingsTab(2)
+              configure(true)
+            }}
+            onChanged={() => {
+              remote.refresh()
+              activity.refresh()
+            }}
           />
         )}
         {settings && (

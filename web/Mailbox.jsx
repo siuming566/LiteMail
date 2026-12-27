@@ -201,9 +201,10 @@ function useDiscovery(service, records, { account, folder, q, unread }) {
   }
 }
 
-export function useService(service, initial, criteria, selected) {
+export function useService(service, initial, criteria, selected, paused = false) {
   const [records, update] = useState(initial)
-  const online = useDiscovery(service, records, criteria)
+  const [activityUnread, setActivityUnread] = useState(0)
+  const online = useDiscovery(paused ? null : service, records, criteria)
   const [outbox, pending] = useState([])
   const [tick, bump] = useState(0)
   const refresh = () => bump((t) => t + 1)
@@ -217,8 +218,8 @@ export function useService(service, initial, criteria, selected) {
   }).toString()
   const offset = position.key === key ? position.offset : 0
   const query = key + '&offset=' + offset
-  const loading = page.query !== query
-  const messages = loading ? [] : page.messages
+  const loading = !paused && page.query !== query
+  const messages = loading ? [] : page.messages || []
   const row = messages.find((m) => m.id === selected) || messages[0]
   const id = row?.id
   const revision = row?.revision
@@ -240,33 +241,49 @@ export function useService(service, initial, criteria, selected) {
     let timer
     async function poll() {
       try {
-        const [next, list, queue] = await Promise.all([
-          service.api('accounts', { signal }),
-          criteria.q && online.hits?.length
-            ? service.api('results?' + query, {
-                signal,
-                method: 'POST',
-                body: online.hits,
-              })
-            : service.api('messages?' + query, { signal }),
-          service.api('outbox', { signal }),
-        ])
-        if (signal.aborted) return
-        if (offset && !list.messages.length)
-          jump({ key, offset: Math.max(0, offset - 50) })
-        update(next)
-        pending(queue)
-        show({
-          query,
-          more: list.more,
-          messages: list.messages
-            .map((m) => ({
-              ...m,
-              account: next.findIndex((r) => r.id === m.account),
-            }))
-            .filter((m) => m.account >= 0),
+        const accountsPromise = service.stream('accounts', { signal }).then(async (res) => {
+          const hdr = res.headers.get('X-LiteMail-Activity-Unread')
+          if (hdr !== null && Number.isFinite(Number(hdr))) setActivityUnread(Number(hdr))
+          return res.json()
         })
-        fail(false)
+        if (paused) {
+          const [next, queue] = await Promise.all([
+            accountsPromise,
+            service.api('outbox', { signal }),
+          ])
+          if (signal.aborted) return
+          update(next)
+          pending(queue)
+          fail(false)
+        } else {
+          const [next, list, queue] = await Promise.all([
+            accountsPromise,
+            criteria.q && online.hits?.length
+              ? service.api('results?' + query, {
+                  signal,
+                  method: 'POST',
+                  body: online.hits,
+                })
+              : service.api('messages?' + query, { signal }),
+            service.api('outbox', { signal }),
+          ])
+          if (signal.aborted) return
+          if (offset && !list.messages.length)
+            jump({ key, offset: Math.max(0, offset - 50) })
+          update(next)
+          pending(queue)
+          show({
+            query,
+            more: list.more,
+            messages: list.messages
+              .map((m) => ({
+                ...m,
+                account: next.findIndex((r) => r.id === m.account),
+              }))
+              .filter((m) => m.account >= 0),
+          })
+          fail(false)
+        }
       } catch {
         if (!signal.aborted) fail(true)
       }
@@ -277,9 +294,9 @@ export function useService(service, initial, criteria, selected) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [service, query, tick, online.hits])
+  }, [service, query, tick, online.hits, paused])
   useEffect(() => {
-    if (!service || !id || ready) return
+    if (!service || paused || !id || ready) return
     const controller = new AbortController()
     const { signal } = controller
     read({})
@@ -304,6 +321,7 @@ export function useService(service, initial, criteria, selected) {
   }
   return {
     records,
+    activityUnread,
     online,
     outbox,
     count,

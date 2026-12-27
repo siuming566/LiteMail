@@ -98,6 +98,17 @@ if (mode == "service")
     builder.Services.AddSingleton<Outgoing>();
     builder.Services.AddSingleton(sp => new Mailbox(sp.GetRequiredService<Store>(), sp.GetRequiredService<Outgoing>(), data, test));
     builder.Services.AddHostedService(sp => sp.GetRequiredService<Mailbox>());
+    builder.Services.AddSingleton(sp => new AutomationStore(sp.GetRequiredService<Store>()));
+    builder.Services.AddSingleton(sp => new AiProviders(
+        sp.GetRequiredService<Store>(),
+        sp.GetRequiredService<IDataProtectionProvider>().CreateProtector("AiProfiles.v1"),
+        Path.Combine(data, "config")));
+    builder.Services.AddSingleton<IAutomationClock>(SystemAutomationClock.Instance);
+    builder.Services.AddSingleton<AutomationCompiler>();
+    builder.Services.AddSingleton<AutomationEngine>();
+    builder.Services.AddSingleton<AutomationWorker>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<AutomationWorker>());
+    builder.Services.AddSingleton<AutomationEndpoints>();
 }
 var app = builder.Build();
 app.Use(async (ctx, next) =>
@@ -162,9 +173,10 @@ if (mode == "service")
             }
         });
     }
-    app.Services.GetRequiredService<Mailbox>().Map(app.MapGroup("/api/v1"), presets);
-    var aiProviders = new AiProviders(store, app.Services.GetRequiredService<IDataProtectionProvider>()
-        .CreateProtector("AiProfiles.v1"), Path.Combine(data, "config"));
+    var apiGroup = app.MapGroup("/api/v1");
+    app.Services.GetRequiredService<Mailbox>().Map(apiGroup, presets);
+    app.Services.GetRequiredService<AutomationEndpoints>().Map(apiGroup);
+    var aiProviders = app.Services.GetRequiredService<AiProviders>();
     aiProviders.Map(app);
     var aiConversations = new AiConversations(store, data);
     aiConversations.CleanupTemporaryOutputs();

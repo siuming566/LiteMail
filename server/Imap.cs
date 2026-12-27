@@ -239,4 +239,169 @@ sealed partial class Imap(Account account)
             await folder.MoveToAsync(uid, target, ct);
         }
     }
+
+    // --- Automation helpers (explicitly gated, never expunge, never mark seen) ---
+    public async Task<bool> HasVerifiedTrashRoleAsync(CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var map = await Map(client, ct);
+        return map.ContainsKey("Trash");
+    }
+
+    public async Task<string?> AutomationEnsureFolderAsync(string folderName, CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var map = await Map(client, ct);
+        if (map.ContainsKey(folderName)) return null;
+        var existing = map.Keys.FirstOrDefault(k => k.Equals(folderName, StringComparison.OrdinalIgnoreCase));
+        if (existing != null) return existing;
+        var root = Root(client);
+        CheckName(folderName, root);
+        try
+        {
+            await root.CreateAsync(folderName, true, ct);
+        }
+        catch (ImapCommandException)
+        {
+            // Handle concurrent folder creation race idempotently by re-checking folders.
+            var refreshed = await Map(client, ct);
+            if (!refreshed.Keys.Any(k => k.Equals(folderName, StringComparison.OrdinalIgnoreCase)))
+                throw;
+        }
+        return folderName;
+    }
+
+    public async Task<string?> AutomationMoveAsync(Mail mail, string destination, bool allowVerifiedTrash, CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var map = await Map(client, ct);
+        if (destination.Equals("Trash", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!allowVerifiedTrash)
+                throw new InvalidOperationException("Trash permission has not been granted.");
+            if (!map.ContainsKey("Trash"))
+                throw new InvalidOperationException("Verified Trash folder role unavailable on this account.");
+            destination = "Trash";
+        }
+        else if (IsProtectedDestination(destination, account))
+        {
+            throw new InvalidOperationException($"Protected destination '{destination}' is blocked.");
+        }
+
+        var folder = await Open(map, mail, FolderAccess.ReadWrite, ct);
+        var uid = new UniqueId(mail.Validity, mail.Uid);
+        if ((await folder.FetchAsync([uid], new FetchRequest(MessageSummaryItems.UniqueId), ct))
+            .All(m => m.UniqueId != uid))
+            throw new InvalidOperationException("Message no longer exists in source folder.");
+
+        IMailFolder target;
+        if (map.TryGetValue(destination, out var found))
+            target = found;
+        else if (destination == "Trash")
+            throw new InvalidOperationException("Verified Trash folder role unavailable.");
+        else
+            target = await Target(client, map, destination, ct);
+
+        if (target == folder) return mail.Id;
+        if (destination != "Trash" && (target.Attributes.HasFlag(FolderAttributes.Trash) ||
+            target.Attributes.HasFlag(FolderAttributes.Junk) ||
+            target.Attributes.HasFlag(FolderAttributes.Drafts)))
+            throw new InvalidOperationException("Destination folder is protected.");
+
+        if (!client.Capabilities.Contains(ImapCapability.Move) && !client.Capabilities.Contains(ImapCapability.UidPlus))
+            throw new NotSupportedException("Safe moves unavailable.");
+
+        var movedUid = await folder.MoveToAsync(uid, target, ct);
+        if (movedUid.HasValue && movedUid.Value.IsValid)
+        {
+            await target.OpenAsync(FolderAccess.ReadOnly, ct);
+            return $"{destination}:{target.UidValidity}:{movedUid.Value.Id}";
+        }
+        return null;
+    }
+
+    // Read-only bounded excerpt (never marks message seen).
+    public async Task<string> AutomationPeekExcerptAsync(Mail mail, int maxBytes, CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var folder = await Open(await Map(client, ct), mail, FolderAccess.ReadOnly, ct);
+        var uid = new UniqueId(mail.Validity, mail.Uid);
+        var items = await folder.FetchAsync([uid], new FetchRequest(MessageSummaryItems.UniqueId | MessageSummaryItems.BodyStructure), ct);
+        var summary = items.FirstOrDefault(m => m.UniqueId == uid && m.Body != null);
+        if (summary == null) return "";
+        var part = summary.TextBody ?? summary.HtmlBody;
+        if (part == null || part.IsAttachment) return "";
+        var section = string.IsNullOrEmpty(part.PartSpecifier) ? "TEXT" : part.PartSpecifier;
+        var cap = Math.Min(maxBytes * 4, 65536);
+        using var raw = await folder.GetStreamAsync(uid, section, 0, cap, ct);
+        MimeKit.Utils.MimeUtils.TryParse(part.ContentTransferEncoding ?? "binary", out ContentEncoding encoding);
+        using var entity = new TextPart(part.ContentType.MediaSubtype) { Content = new MimeContent(raw, encoding) };
+        if (part.ContentType.Charset != null) entity.ContentType.Charset = part.ContentType.Charset;
+        var text = MailText.Decode(entity);
+        if (summary.TextBody == null && summary.HtmlBody != null)
+            text = AiWebTools.StripHtml(text);
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length <= maxBytes) return text;
+        return Encoding.UTF8.GetString(bytes, 0, maxBytes);
+    }
+
+    public async Task<(bool Found, bool Flagged)> AutomationCheckStateAsync(Mail mail, string? checkFolder, CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var map = await Map(client, ct);
+        var folderName = checkFolder ?? mail.Folder;
+        if (!map.TryGetValue(folderName, out var folder)) return (false, false);
+        await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+        if (checkFolder == null && folder.UidValidity == mail.Validity)
+        {
+            var uid = new UniqueId(mail.Validity, mail.Uid);
+            var hit = (await folder.FetchAsync([uid], new FetchRequest(Flags), ct)).FirstOrDefault(m => m.UniqueId == uid);
+            return hit == null ? (false, false) : (true, hit.Flags?.HasFlag(MessageFlags.Flagged) == true);
+        }
+        if (!string.IsNullOrWhiteSpace(mail.MessageId))
+        {
+            var cleanId = mail.MessageId.Trim('<', '>');
+            var hits = await folder.SearchAsync(SearchQuery.HeaderContains("Message-ID", cleanId), ct);
+            if (hits.Count > 0)
+            {
+                var summary = (await folder.FetchAsync([hits[0]], new FetchRequest(Flags), ct)).FirstOrDefault();
+                return (true, summary?.Flags?.HasFlag(MessageFlags.Flagged) == true);
+            }
+        }
+        return (false, false);
+    }
+
+    // Read-only provider-side historical enumeration (no bodies fetched).
+    public async Task<(List<Mail> Messages, uint? NextBeforeUid, uint Epoch)> AutomationEnumerateOlderAsync(
+        string folderName, DateTimeOffset beforeUtc, uint? beforeUid, int pageSize, CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        var map = await Map(client, ct);
+        if (!map.TryGetValue(folderName, out var folder))
+            return ([], null, 0);
+        await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+        var epoch = folder.UidValidity;
+        if (epoch == 0) throw new InvalidDataException("Missing UID validity.");
+        // Pad by +1 day for server-side date search, then caller applies exact timezone cutoff.
+        var query = Membership(client, folderName).And(SearchQuery.DeliveredBefore(beforeUtc.UtcDateTime.AddDays(1)));
+        var ids = (await folder.SearchAsync(query, ct))
+            .Where(u => !beforeUid.HasValue || u.Id < beforeUid.Value)
+            .OrderByDescending(u => u.Id)
+            .ToArray();
+        var page = ids.Take(pageSize).ToArray();
+        if (page.Length == 0) return ([], null, epoch);
+        var headers = new FetchRequest(Gmail(client) ? Header | MessageSummaryItems.GMailMessageId : Header);
+        var result = new List<Mail>();
+        foreach (var item in await folder.FetchAsync(page, headers, ct))
+        {
+            if (!page.Contains(item.UniqueId) || item.Envelope == null || item.Flags is not { } flags) continue;
+            result.Add(Summary(folderName, folder, item) with
+            {
+                Flagged = flags.HasFlag(MessageFlags.Flagged),
+                Unread = !flags.HasFlag(MessageFlags.Seen)
+            });
+        }
+        uint? next = ids.Length > pageSize ? page[^1].Id : null;
+        return (result, next, epoch);
+    }
 }

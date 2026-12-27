@@ -13,6 +13,14 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
     readonly SemaphoreSlim wake = new(0, 1);
     readonly Lock editing = new();
     readonly ConcurrentDictionary<string, InboxCursor> inboxes = new();
+    Action<Account, string, uint, uint[]>? automationArrivalSink;
+    Action<string>? automationDisconnected;
+    internal void SetAutomationHooks(Action<Account, string, uint, uint[]> arrivalSink, Action<string>? disconnected = null)
+    {
+        automationArrivalSink = arrivalSink;
+        automationDisconnected = disconnected;
+    }
+    internal Func<int>? ActivityUnreadProvider { get; set; }
     record Arrival(long Count, string Sender, string Subject);
     volatile Arrival arrivals = new(0, "", "");
     SemaphoreSlim Gate(string id) => locks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
@@ -128,6 +136,12 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
                 {
                     store.Reconcile(a.Id, folder, epoch, uids);
                     if (folder != "Inbox") return;
+                    // Durable automation arrival capture runs separately from desktop notifications.
+                    if (automationArrivalSink != null)
+                    {
+                        try { automationArrivalSink(a, folder, epoch, uids); }
+                        catch (Exception ex) { Console.Error.WriteLine("Automation capture failed ({0})", ex.GetType().Name); }
+                    }
                     var batch = inbox.Complete(epoch, uids);
                     if (batch.Count > 0)
                         lock (inboxes) arrivals = new(arrivals.Count + batch.Count, batch.Sender, batch.Subject);
@@ -224,10 +238,15 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
                         store.SaveAccount(record);
                     });
                     inboxes.TryRemove(record.Id, out _);
+                    automationDisconnected?.Invoke(record.Id);
                 }
                 finally { gate.Release(); }
             }
-            else store.SaveAccount(record);
+            else
+            {
+                store.SaveAccount(record);
+                if (old?.Enabled == true && !record.Enabled) automationDisconnected?.Invoke(record.Id);
+            }
             status[record.Id] = record.Enabled ? "Waiting" : "Disconnected";
             Refresh(record.Id);
             return Results.Ok(new { record.Id });
@@ -247,23 +266,28 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
     public void Map(RouteGroupBuilder api, Preset[]? presets)
     {
         api.MapGet("/arrivals", () => arrivals);
-        api.MapGet("/accounts", () => VisibleAccounts(store.Accounts(), presets).Select(a => new
+        api.MapGet("/accounts", (HttpResponse response) =>
         {
-            a.Id,
-            a.Email,
-            a.Name,
-            a.Provider,
-            a.Enabled,
-            a.Days,
-            a.BodyDays,
-            a.Servers,
-            identities = store.Identities(a),
-            configured = a.Secret.Length > 0,
-            a.OAuth,
-            status = status.GetValueOrDefault(a.Id, "Waiting"),
-            folders = store.Folders(a.Id),
-            unread = store.Value("SELECT count(*) FROM messages WHERE account=@0 AND folder='Inbox' AND unread", a.Id)
-        }));
+            if (ActivityUnreadProvider != null)
+                response.Headers["X-LiteMail-Activity-Unread"] = ActivityUnreadProvider().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return VisibleAccounts(store.Accounts(), presets).Select(a => new
+            {
+                a.Id,
+                a.Email,
+                a.Name,
+                a.Provider,
+                a.Enabled,
+                a.Days,
+                a.BodyDays,
+                a.Servers,
+                identities = store.Identities(a),
+                configured = a.Secret.Length > 0,
+                a.OAuth,
+                status = status.GetValueOrDefault(a.Id, "Waiting"),
+                folders = store.Folders(a.Id),
+                unread = store.Value("SELECT count(*) FROM messages WHERE account=@0 AND folder='Inbox' AND unread", a.Id)
+            });
+        });
         api.MapPost("/accounts", (Account input) => input.Provider == "gmail" && input.Secret?.Trim().Replace(" ", "").StartsWith(GoogleLogin.Prefix, StringComparison.Ordinal) == true
             ? Results.BadRequest() : Configure(input));
         api.MapPost("/accounts/microsoft", async (Account input, CancellationToken ct) =>
@@ -709,4 +733,160 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
 
     internal SenderIdentity[] AgentIdentities(Account account) => store.Identities(account);
     internal void AgentRefresh(string? accountId = null) => Refresh(accountId);
+
+    // --- Automation gate-aware safe operations ---
+    internal async Task<string> AutomationPeekExcerptAsync(Mail mail, int maxBytes, CancellationToken ct)
+    {
+        // Use cached body if present (either passed directly or stored in SQLite) to avoid
+        // any remote round-trip or seen flag mutation.
+        var full = (mail.Body != null || mail.Html != null) ? mail : store.Find(mail.Id) ?? mail;
+        if (full.Body != null || full.Html != null)
+        {
+            var text = full.Body ?? AiWebTools.StripHtml(full.Html!);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            return bytes.Length <= maxBytes ? text : System.Text.Encoding.UTF8.GetString(bytes, 0, maxBytes);
+        }
+        var account = store.Accounts().SingleOrDefault(a => a.Id == full.Account && a.Test == test && a.Enabled);
+        if (account == null) return "";
+        return await new Imap(account).AutomationPeekExcerptAsync(full, maxBytes, ct);
+    }
+
+    internal async Task<(bool Ok, bool Skipped, string? Error)> AutomationFlagAsync(
+        string accountId, string mailId, bool flagged, CancellationToken ct)
+    {
+        var gate = Gate(accountId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+            if (account == null) return (false, true, "Account unavailable.");
+            var mail = store.Find(mailId);
+            if (mail == null || mail.Account != accountId || mail.Folder == "Drafts")
+                return (false, true, "Message no longer available in expected location.");
+            if (mail.Flagged == flagged)
+                return (true, true, null);
+            await new Imap(account).Change(mail, new Change(null, flagged, null), ct, allowDestructive: false);
+            store.Atomic(() =>
+            {
+                var copies = mail.GmailId == null ? [mail] : store.Query(
+                    "SELECT summary FROM messages WHERE account=@0 AND gmail=@1",
+                    r => Mail.Parse(r.GetString(0)), mail.Account, mail.GmailId);
+                foreach (var copy in copies)
+                    store.Save(copy with { Flagged = flagged });
+            });
+            return (true, false, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, false, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<(bool Ok, string? Error)> AutomationEnsureFolderAsync(
+        string accountId, string folderName, CancellationToken ct)
+    {
+        var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+        if (account == null) return (false, "Account unavailable.");
+        if (Imap.IsProtectedDestination(folderName, account))
+            return (false, $"Blocked: '{folderName}' is a protected folder name.");
+        var gate = Gate(accountId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            await new Imap(account).AutomationEnsureFolderAsync(folderName.Trim(), ct);
+            var existing = store.Folders(accountId);
+            if (!existing.Contains(folderName.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                var next = existing.Append(folderName.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                store.Exec("UPDATE accounts SET folders=@1 WHERE id=@0", accountId, JsonSerializer.Serialize(next));
+            }
+            return (true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<(bool Ok, bool Skipped, string? DestId, string? Error)> AutomationMoveAsync(
+        string accountId, string mailId, string expectedSourceFolder, string targetFolder,
+        bool allowVerifiedTrash, CancellationToken ct)
+    {
+        var gate = Gate(accountId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+            if (account == null) return (false, true, null, "Account unavailable.");
+            var mail = store.Find(mailId);
+            if (mail == null || mail.Account != accountId || mail.Folder == "Drafts")
+                return (false, true, null, "Message no longer exists.");
+            if (!mail.Folder.Equals(expectedSourceFolder, StringComparison.OrdinalIgnoreCase))
+                return (false, true, null, "Message moved manually before automation ran.");
+            if (mail.Folder.Equals(targetFolder, StringComparison.OrdinalIgnoreCase))
+                return (true, true, mail.Id, null);
+
+            var destId = await new Imap(account).AutomationMoveAsync(mail, targetFolder, allowVerifiedTrash, ct);
+            store.Exec("DELETE FROM messages WHERE id=@0", mailId);
+            Refresh(accountId);
+            return (true, false, destId, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, false, null, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<(bool Ok, bool HasTrash)> AutomationCheckTrashRoleAsync(string accountId, CancellationToken ct)
+    {
+        var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+        if (account == null) return (false, false);
+        try
+        {
+            var has = await new Imap(account).HasVerifiedTrashRoleAsync(ct);
+            return (true, has);
+        }
+        catch { return (false, false); }
+    }
+
+    internal async Task<(bool Found, bool Flagged)> AutomationCheckMessageStateAsync(
+        string accountId, Mail mail, string? checkFolder, CancellationToken ct)
+    {
+        var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+        if (account == null) return (false, false);
+        try
+        {
+            return await new Imap(account).AutomationCheckStateAsync(mail, checkFolder, ct);
+        }
+        catch { return (false, false); }
+    }
+
+    internal async Task<(List<Mail> Messages, uint? NextBeforeUid, uint Epoch, string[] ScannedIds)> AutomationEnumerateOlderAsync(
+        Account account, string folderName, DateTimeOffset beforeUtc, uint? beforeUid,
+        HashSet<string> excludeIds, int pageSize, CancellationToken ct)
+    {
+        // An overlapping sync could reconcile away newly discovered historical rows.
+        var gate = Gate(account.Id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            return await ReadHistoryPageAsync(account, folderName, beforeUtc, beforeUid, excludeIds, pageSize, ct);
+        }
+        finally { gate.Release(); }
+    }
+
+    async Task<(List<Mail>, uint?, uint, string[])> ReadHistoryPageAsync(
+        Account account, string folderName, DateTimeOffset beforeUtc, uint? beforeUid,
+        HashSet<string> excludeIds, int pageSize, CancellationToken ct)
+    {
+        var (imapMsgs, nextUid, epoch) = await new Imap(account).AutomationEnumerateOlderAsync(folderName, beforeUtc, beforeUid, pageSize, ct);
+        store.Atomic(() =>
+        {
+            foreach (var m in imapMsgs) store.Save(m);
+        });
+        return (imapMsgs, nextUid, epoch, imapMsgs.Select(m => m.Id).ToArray());
+    }
 }

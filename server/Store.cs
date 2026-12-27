@@ -49,6 +49,52 @@ sealed partial class Store(string root, IDataProtector protector) : IDisposable
                 input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER, PRIMARY KEY(day,model));
             CREATE TABLE IF NOT EXISTS ai_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL,
                 account TEXT, updated INTEGER NOT NULL, created INTEGER NOT NULL, payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS automation_state(id INTEGER PRIMARY KEY CHECK(id=1),
+                enabled INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 1,
+                draft_revision TEXT, active_revision TEXT, timezone TEXT NOT NULL DEFAULT 'UTC',
+                next_wake INTEGER, updated INTEGER NOT NULL DEFAULT 0);
+            INSERT OR IGNORE INTO automation_state(id,enabled,generation,timezone,updated) VALUES(1,0,1,'UTC',0);
+            CREATE TABLE IF NOT EXISTS automation_revision(id TEXT PRIMARY KEY, version INTEGER NOT NULL,
+                text TEXT NOT NULL, input_hash TEXT NOT NULL, connection_id TEXT, family_id TEXT,
+                effort TEXT, timezone TEXT NOT NULL, scope_json TEXT NOT NULL, grants_json TEXT NOT NULL,
+                schema_version INTEGER NOT NULL, compiler_version INTEGER NOT NULL, plan_json TEXT,
+                status TEXT NOT NULL, errors_json TEXT, summary_json TEXT,
+                created INTEGER NOT NULL, updated INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS automation_cursor(account TEXT NOT NULL, source TEXT NOT NULL,
+                folder TEXT NOT NULL, epoch INTEGER NOT NULL, high_water INTEGER NOT NULL DEFAULT 0,
+                known_ids TEXT NOT NULL DEFAULT '[]', activated_at INTEGER NOT NULL, completed_at INTEGER NOT NULL,
+                PRIMARY KEY(account, folder));
+            CREATE TABLE IF NOT EXISTS automation_schedule(revision_id TEXT NOT NULL, rule_id TEXT NOT NULL,
+                frequency TEXT NOT NULL, local_time TEXT NOT NULL, timezone TEXT NOT NULL,
+                next_utc INTEGER NOT NULL, last_occurrence TEXT,
+                PRIMARY KEY(revision_id, rule_id));
+            CREATE TABLE IF NOT EXISTS automation_job(id TEXT PRIMARY KEY, event_key TEXT UNIQUE NOT NULL,
+                revision_id TEXT NOT NULL, generation INTEGER NOT NULL, kind TEXT NOT NULL,
+                origin TEXT NOT NULL, depth INTEGER NOT NULL DEFAULT 0, account TEXT, rule_id TEXT,
+                payload_json TEXT NOT NULL, due_at INTEGER NOT NULL, lease_until INTEGER,
+                attempts INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, continuation_json TEXT,
+                result_json TEXT, error TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS automation_job_due ON automation_job(state, due_at);
+            CREATE TABLE IF NOT EXISTS automation_effect(id TEXT PRIMARY KEY, op_key TEXT UNIQUE NOT NULL,
+                job_id TEXT NOT NULL, revision_id TEXT NOT NULL, rule_id TEXT NOT NULL,
+                account TEXT NOT NULL, source_folder TEXT NOT NULL, source_id TEXT NOT NULL,
+                action_kind TEXT NOT NULL, target_folder TEXT, dest_id TEXT,
+                status TEXT NOT NULL, error TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS automation_suppression(account TEXT NOT NULL, folder TEXT NOT NULL,
+                message_id TEXT NOT NULL, created INTEGER NOT NULL,
+                PRIMARY KEY(account, folder, message_id));
+            CREATE TABLE IF NOT EXISTS automation_run(id TEXT PRIMARY KEY, correlation_id TEXT NOT NULL,
+                revision_id TEXT NOT NULL, rule_id TEXT, account TEXT, kind TEXT NOT NULL,
+                matched INTEGER NOT NULL DEFAULT 0, acted INTEGER NOT NULL DEFAULT 0,
+                skipped INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+                usage_json TEXT, error_code TEXT, created INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS ai_activity(id TEXT PRIMARY KEY, report_key TEXT UNIQUE NOT NULL,
+                kind TEXT NOT NULL, subject TEXT NOT NULL, preview TEXT NOT NULL, body TEXT NOT NULL,
+                links_json TEXT NOT NULL DEFAULT '[]', accounts_json TEXT NOT NULL DEFAULT '[]',
+                created INTEGER NOT NULL, unread INTEGER NOT NULL DEFAULT 1,
+                flagged INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS ai_activity_list ON ai_activity(deleted, created DESC, id);
+            CREATE INDEX IF NOT EXISTS ai_activity_unread ON ai_activity(deleted, unread);
             UPDATE drafts SET state='uncertain' WHERE state='submitting';
             """);
     }

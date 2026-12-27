@@ -24,6 +24,7 @@ jobs:
       - run: dotnet build server -c Release
       - run: dotnet build desktop -c Release
       - run: dotnet run --project tests/Storage -c Release
+      - run: node tests/automation.mjs
 
   container:
     runs-on: ubuntu-latest

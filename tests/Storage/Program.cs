@@ -329,4 +329,5 @@ Console.WriteLine("Microsoft PKCE, protected restart, token renewal, revocation 
     Check((long)migRestart.Value("SELECT count(*) FROM ai_profile_aliases") == 10);
     try { Directory.Delete(migRoot, true); } catch { }
     Console.WriteLine("AI provider migration, rollback, consolidation, key isolation and AGY grouping passed");
+AutomationTests.Run();
 }

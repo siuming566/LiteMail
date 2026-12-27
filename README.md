@@ -2,9 +2,9 @@
 
 A single-user email client for Windows and the browser. Search across accounts, read cached mail offline, and reply in a separate compose window. Run the mail service locally or in Docker.
 
-[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.2.0/LiteMail-0.2.0-win-x64.zip)
+[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.3.0/LiteMail-0.3.0-win-x64.zip)
 
-[v0.2.0 · Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.2.0) · Portable ZIP · 107.8 MiB · Requires WebView2
+[v0.3.0 · Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.3.0) · Portable ZIP · Requires WebView2
 
 Extract the ZIP and run `.\bin\LiteMail.exe --demo` in PowerShell to try fictional mail. Normal launch enables real mail, including delivery and mailbox changes.
 
@@ -14,7 +14,7 @@ Extract the ZIP and run `.\bin\LiteMail.exe --demo` in PowerShell to try fiction
 
 Select either screenshot to view it at full size.
 
-See the [v0.2.0 release notes](docs/release-v0.2.0.md) for changes in this source tree.
+In service mode, open **Favourites → AI Activity → Rules** to preview optional mailbox automation. See the [v0.3.0 release notes](docs/release-v0.3.0.md) for new features and limitations.
 
 ## Try it without an account
 

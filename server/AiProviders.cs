@@ -799,5 +799,139 @@ sealed partial class AiProviders
         finally { Kill(); }
     }
 
+    internal record StructuredResult(
+        string? Text,
+        AiAssist.Usage? Usage,
+        string? Error,
+        bool Transient = false,
+        int? RetryAfterSeconds = null);
+
+    // Narrow single-turn structured JSON completion for automation: no tools, no agent loop.
+    internal async Task<StructuredResult> CompleteStructuredAsync(
+        ResolvedRequest resolved, string systemPrompt, string userPrompt, CancellationToken ct)
+    {
+        if (resolved.Kind is not ("compatible" or "ollama" or "anthropic"))
+            return new(null, null, "CLI providers are unavailable for unattended automation.");
+        if (!VerifyRevisionUnchanged(resolved, out var revError))
+            return new(null, null, revError);
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(AutomationConstants.InferenceTimeoutSeconds));
+        try
+        {
+            var isOllama = resolved.Kind == "ollama";
+            var isAnthropic = resolved.Kind == "anthropic";
+            var url = resolved.Endpoint + (isOllama ? "/api/chat" : isAnthropic ? "/messages" : "/chat/completions");
+            using var request = new HttpRequestMessage(HttpMethod.Post, url);
+            if (isAnthropic)
+            {
+                request.Headers.Add("anthropic-version", "2023-06-01");
+                if (resolved.ProtectedKey != null)
+                    request.Headers.Add("x-api-key", protector.Unprotect(resolved.ProtectedKey));
+                request.Content = JsonContent.Create(new
+                {
+                    model = resolved.WireModelId,
+                    max_tokens = 4096,
+                    system = systemPrompt,
+                    messages = new[] { new { role = "user", content = userPrompt } }
+                });
+            }
+            else
+            {
+                if (resolved.ProtectedKey != null)
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", protector.Unprotect(resolved.ProtectedKey));
+                var body = new Dictionary<string, object>
+                {
+                    ["model"] = resolved.WireModelId,
+                    ["stream"] = false,
+                    ["messages"] = new[]
+                    {
+                        new { role = "system", content = systemPrompt },
+                        new { role = "user", content = userPrompt }
+                    }
+                };
+                if (isOllama) body["format"] = "json";
+                else body["response_format"] = new { type = "json_object" };
+                request.Content = JsonContent.Create(body);
+            }
+
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                if (status is 401 or 403)
+                    return new(null, null, "The provider rejected authentication. Check the API key and permissions.", Transient: false);
+                if (status == 429)
+                {
+                    int? retryAfter = null;
+                    if (response.Headers.RetryAfter?.Delta is { } d) retryAfter = (int)Math.Ceiling(d.TotalSeconds);
+                    else if (response.Headers.RetryAfter?.Date is { } dt) retryAfter = Math.Max(1, (int)Math.Ceiling((dt - DateTimeOffset.UtcNow).TotalSeconds));
+                    return new(null, null, "Provider rate limit reached.", Transient: true, RetryAfterSeconds: retryAfter);
+                }
+                if (status >= 500 || status == 408)
+                    return new(null, null, $"Provider temporarily unavailable (HTTP {status}).", Transient: true);
+                return new(null, null, $"Provider rejected the request (HTTP {status}).", Transient: false);
+            }
+
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+            using var json = JsonDocument.Parse(await Read(reader, timeout.Token));
+            var root = json.RootElement;
+            RecordUsage(resolved.ConnectionName + " · " + resolved.DisplayLabel, root);
+            var usage = ParseUsage(root);
+            string? text;
+            if (isAnthropic)
+            {
+                if (!root.TryGetProperty("content", out var blocks) || blocks.ValueKind != JsonValueKind.Array)
+                    return new(null, usage, "Provider returned malformed JSON.", Transient: false);
+                text = string.Concat(blocks.EnumerateArray()
+                    .Where(b => b.TryGetProperty("text", out _))
+                    .Select(b => b.GetProperty("text").GetString()));
+            }
+            else if (isOllama)
+            {
+                if (!root.TryGetProperty("message", out var msg) || !msg.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.String)
+                    return new(null, usage, "Provider returned malformed JSON.", Transient: false);
+                text = c.GetString();
+            }
+            else
+            {
+                if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0 ||
+                    !choices[0].TryGetProperty("message", out var msg) ||
+                    !msg.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.String)
+                    return new(null, usage, "Provider returned malformed JSON.", Transient: false);
+                if (msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array && tcs.GetArrayLength() > 0)
+                    return new(null, usage, "Model attempted to invoke tools during structured automation.", Transient: false);
+                text = c.GetString();
+            }
+            if (string.IsNullOrWhiteSpace(text))
+                return new(null, usage, "Provider returned an empty response.", Transient: false);
+            return new(Unfence(text.Trim()), usage, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return new(null, null, "AI provider timed out.", Transient: true);
+        }
+        catch (HttpRequestException)
+        {
+            return new(null, null, "Could not reach the AI provider.", Transient: true);
+        }
+        catch (IOException)
+        {
+            return new(null, null, "AI provider response was incomplete or too large.", Transient: true);
+        }
+        catch (JsonException)
+        {
+            return new(null, null, "AI provider returned invalid JSON.", Transient: false);
+        }
+        catch (CryptographicException)
+        {
+            return new(null, null, "Saved API key could not be decrypted. Edit the provider in Settings.", Transient: false);
+        }
+    }
+
     static Task<string> Read(TextReader reader, CancellationToken ct) => ReadBoundedAsync(reader, OutputLimit, ct);
 }

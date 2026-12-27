@@ -51,7 +51,9 @@ sealed partial class AiProviders
         string Availability,
         string Source,
         bool IsAlias = false,
-        string? Note = null);
+        string? Note = null,
+        bool AutomationEligible = false,
+        string? AutomationNote = null);
 
     internal record ConnectionCatalog(
         string ConnectionId,
@@ -235,7 +237,10 @@ sealed partial class AiProviders
                 Source: "manual",
                 Note: availability == "unlisted"
                     ? "Manually added model ID (not listed by provider refresh)."
-                    : "Manually added model ID (availability unverified)."));
+                    : "Manually added model ID (availability unverified).",
+                AutomationEligible: conn.Kind is "compatible" or "anthropic" or "ollama",
+                AutomationNote: conn.Kind is "compatible" or "anthropic" or "ollama"
+                    ? null : "CLI providers are unavailable for unattended automation."));
         }
         return merged.ToArray();
     }
@@ -296,7 +301,9 @@ sealed partial class AiProviders
                 ChatEligible: true,
                 ComposerEligible: true,
                 Availability: "available",
-                Source: "discovered"));
+                Source: "discovered",
+                AutomationEligible: false,
+                AutomationNote: "CLI providers are unavailable for unattended automation."));
         }
 
         foreach (var (id, rawName) in ungrouped)
@@ -312,7 +319,9 @@ sealed partial class AiProviders
                 ChatEligible: true,
                 ComposerEligible: true,
                 Availability: "available",
-                Source: "discovered"));
+                Source: "discovered",
+                AutomationEligible: false,
+                AutomationNote: "CLI providers are unavailable for unattended automation."));
         }
         return entries.ToArray();
     }
@@ -326,7 +335,9 @@ sealed partial class AiProviders
                 new Dictionary<string, string>(StringComparer.Ordinal) { [""] = "default" },
                 "default", ChatEligible: false, ComposerEligible: true,
                 Availability: "available", Source: "config",
-                Note: "Local CLI adapters may expose host tools outside LiteMail's guardrails and are composer-only.");
+                Note: "Local CLI adapters may expose host tools outside LiteMail's guardrails and are composer-only.",
+                AutomationEligible: false,
+                AutomationNote: "CLI providers are unavailable for unattended automation.");
             return new ConnectionCatalog(conn.Id, conn.Revision, "ready", "Composer only", [entry], null, false, false);
         }
 
@@ -591,7 +602,8 @@ sealed partial class AiProviders
                 ChatEligible: true,
                 ComposerEligible: true,
                 Availability: "available",
-                Source: "discovered"));
+                Source: "discovered",
+                AutomationEligible: true));
         }
 
         var distinct = entries.DistinctBy(e => e.FamilyId, StringComparer.Ordinal).ToArray();
@@ -637,7 +649,8 @@ sealed partial class AiProviders
                     ChatEligible: true,
                     ComposerEligible: true,
                     Availability: "available",
-                    Source: "discovered"));
+                    Source: "discovered",
+                    AutomationEligible: true));
             }
 
             var hasMore = root.TryGetProperty("has_more", out var hm) && hm.ValueKind == JsonValueKind.True;
@@ -695,7 +708,8 @@ sealed partial class AiProviders
                     ChatEligible: true,
                     ComposerEligible: true,
                     Availability: "available",
-                    Source: "discovered"));
+                    Source: "discovered",
+                    AutomationEligible: true));
             }
 
             var hasMore = root.TryGetProperty("has_more", out var hm) && hm.ValueKind == JsonValueKind.True;
@@ -818,6 +832,8 @@ sealed partial class AiProviders
         // Raw Codex slug or empty default when no connectionId is specified.
         if (string.IsNullOrEmpty(connectionId))
         {
+            if (surface == "automation")
+                return (null, "Select an HTTP or Ollama model for unattended automation.");
             var codex = FindConnection(BuiltInCodexId);
             if (codex is not { Enabled: true })
                 return (null, "Codex CLI is disabled. Select another provider and model.");
@@ -851,8 +867,10 @@ sealed partial class AiProviders
 
         if (conn.Kind == "custom-cli")
         {
-            if (surface == "chat")
-                return (null, "Local CLI profiles are disabled in mailbox AI Assist because they may expose host tools outside LiteMail's permission boundary.");
+            if (surface is "chat" or "automation")
+                return (null, surface == "automation"
+                    ? "Local CLI profiles are unavailable for unattended automation."
+                    : "Local CLI profiles are disabled in mailbox AI Assist because they may expose host tools outside LiteMail's permission boundary.");
             var guid = Guid.Parse(conn.Id[4..]);
             var cmd = Commands().FirstOrDefault(c => c.Id == guid);
             if (cmd == null) return (null, "Local CLI configuration unavailable.");
@@ -860,6 +878,9 @@ sealed partial class AiProviders
                 conn.Id, conn.Revision, "custom-cli", "", null, conn.Name,
                 conn.Name + " · Local CLI", "default", "default", UsesActionProtocol: true, CustomCommand: cmd), null);
         }
+
+        if (surface == "automation" && conn.Kind is not ("compatible" or "anthropic" or "ollama"))
+            return (null, "CLI providers are unavailable for unattended automation until non-interactive tool-disabled execution is verified.");
 
         var requestedFamily = string.IsNullOrWhiteSpace(familyId) ? legacyModel : familyId;
         if (conn.Kind == "codex")
@@ -946,6 +967,8 @@ sealed partial class AiProviders
 
     (ResolvedRequest? Resolved, string? Error) ResolveLegacyProfile(Profile old, string? effort, string surface)
     {
+        if (surface == "automation" && old.Kind is not ("compatible" or "anthropic" or "ollama"))
+            return (null, "CLI providers are unavailable for unattended automation.");
         if (old.Kind == "codex")
         {
             var actualEffort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
