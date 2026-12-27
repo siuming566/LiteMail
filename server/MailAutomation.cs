@@ -129,6 +129,9 @@ sealed partial class MailAutomation : BackgroundService
         {"name":"short title","hooks":[{"event":"arrival","instruction":"...","tools":["move"],"folders":["Ad"]}],"question":null}
         Use the user's language. Keep every condition and exception. Combine all instructions for the same event/time.
         arrival: one new Inbox message. schedule: add frequency daily or weekdays and time HH:mm (24 hour local).
+        For example, a daily briefing at 5pm is exactly one hook:
+        {"event":"schedule","frequency":"daily","time":"17:00","instruction":"Summarize the day's Inbox mail in AI Activities.","tools":["search","read","report"]}
+        Use these exact field names and tool identifiers. A briefing without further details means an Inbox summary.
         beforeSend: check a single draft, only tool warn. Other events support flag, markRead, markUnread, move,
         createFolder and report (local AI Activities). For schedule also allow search and read scoped to the selected Inbox.
         Only request tools needed. For move and createFolder list exact authorized top-level folders in folders.
@@ -136,18 +139,44 @@ sealed partial class MailAutomation : BackgroundService
         If ambiguous or unsupported, return {"question":"specific clarification needed"} instead of inventing instructions.
         """;
 
-    static bool Valid(Hook h)
+    static string? ValidateHook(Hook h)
     {
-        if (h == null || string.IsNullOrWhiteSpace(h.Instruction) || h.Tools == null) return false;
-        if (h.Event == "beforeSend") return h.Tools.SequenceEqual(["warn"]);
-        if (h.Event != "arrival" && h.Event != "schedule") return false;
-        if (h.Event == "schedule" && (h.Frequency is not ("daily" or "weekdays") ||
-            !AutomationSchedule.TryParseLocalTime(h.Time, out _))) return false;
-        if (h.Tools.Any(t => t is not ("flag" or "markRead" or "markUnread" or "move" or "createFolder" or "report")
-            && !(h.Event == "schedule" && t is "search" or "read"))) return false;
-        return !h.Tools.Any(t => t is "move" or "createFolder") || h.Folders is { Length: > 0 } &&
-            h.Folders.All(f => !string.IsNullOrWhiteSpace(f) && f.Length <= 100 && f.Trim() == f &&
-                f is not ("." or "..") && !f.Any(char.IsControl) && f.IndexOfAny(['/', '\\']) < 0);
+        if (h == null || string.IsNullOrWhiteSpace(h.Instruction) || h.Tools == null)
+            return "The model omitted an instruction or tool list.";
+        if (h.Event == "beforeSend")
+            return h.Tools.SequenceEqual(["warn"]) ? null : "Before sending only supports warnings.";
+        if (h.Event is not ("arrival" or "schedule"))
+            return $"The model returned an unknown event ‘{h.Event}’.";
+        if (h.Event == "schedule")
+        {
+            if (h.Frequency is not ("daily" or "weekdays"))
+                return $"The model returned ‘{h.Frequency}’. Schedules support daily or weekdays.";
+            if (!AutomationSchedule.TryParseLocalTime(h.Time, out _))
+                return $"The model returned an invalid local time ‘{h.Time}’.";
+        }
+        foreach (var tool in h.Tools)
+            if (tool is not ("flag" or "markRead" or "markUnread" or "move" or "createFolder" or "report")
+                && !(h.Event == "schedule" && tool is "search" or "read"))
+                return $"The model requested an unsupported tool ‘{tool}’ for this event.";
+        if (h.Tools.Any(t => t is "move" or "createFolder") && (h.Folders is not { Length: > 0 } ||
+            h.Folders.Any(f => string.IsNullOrWhiteSpace(f) || f.Length > 100 || f.Trim() != f ||
+                f is "." or ".." || f.Any(char.IsControl) || f.IndexOfAny(['/', '\\']) >= 0)))
+            return "Specify a valid top-level folder for this action.";
+        return null;
+    }
+
+    static Hook Normalize(Hook hook)
+    {
+        if (hook == null) throw new InvalidOperationException("The model returned an empty event.");
+        if (hook.Tools == null) throw new InvalidOperationException("The model omitted the tool list.");
+        var tools = hook.Tools.Distinct().ToArray();
+        if (hook.Event?.Trim().Equals("schedule", StringComparison.OrdinalIgnoreCase) != true)
+            return hook with { Tools = tools };
+        var time = hook.Time?.Trim();
+        if (TimeOnly.TryParseExact(time, ["H:mm", "HH:mm", "h:mm tt", "htt", "h tt", "h:mmtt"],
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var local))
+            time = local.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        return hook with { Event = "schedule", Time = time, Frequency = hook.Frequency?.Trim().ToLowerInvariant(), Tools = tools };
     }
 
     async Task<IResult> ReviewAsync(Rule draft, CancellationToken ct)
@@ -161,9 +190,13 @@ sealed partial class MailAutomation : BackgroundService
             var model = Resolve(draft with { ProviderVersion = 0 });
             var plan = await Ask<Plan>(model, ReviewPrompt, new { draft.Text, draft.Timezone }, ct);
             if (!string.IsNullOrWhiteSpace(plan.Question)) return Error(plan.Question);
-            if (plan.Hooks is not { Length: > 0 and <= 20 } hooks || !hooks.All(Valid) ||
-                hooks.GroupBy(h => h.Event == "schedule" ? h.Frequency + h.Time : h.Event).Any(g => g.Count() > 1))
-                return Error("The model returned unsupported or duplicate events. Please clarify your instructions.");
+            if (plan.Hooks is not { Length: > 0 and <= 20 })
+                return Error("The model must return between 1 and 20 events. Try saving again.");
+            var hooks = plan.Hooks.Select(Normalize).DistinctBy(h => Encode(h)).ToArray();
+            foreach (var hook in hooks)
+                if (ValidateHook(hook) is string problem) return Error(problem);
+            if (hooks.GroupBy(h => h.Event == "schedule" ? h.Frequency + h.Time : h.Event).Any(g => g.Count() > 1))
+                return Error("The model split one event into conflicting instructions. Try saving again.");
             foreach (var folder in hooks.SelectMany(h => h.Folders ?? []))
                 if (draft.Accounts.Any(id => Imap.IsProtectedDestination(folder, mailbox.AgentAccount(id)!)))
                     return Error("Choose a folder other than Trash, Spam, Junk or Drafts.");

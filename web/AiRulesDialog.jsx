@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Bot, Plus, X, Mail, Clock, Send } from 'lucide-react'
 import AiModelPicker from './AiModelPicker'
-import { loadSurfaceState, resolveSurfaceSelection, useAiCatalog } from './aiState'
+import { formatEffort, loadSurfaceState, resolveSurfaceSelection, useAiCatalog } from './aiState'
 import './ai-rules.css'
 
 function newRule(accounts) {
@@ -29,7 +29,7 @@ function Review({ rule, accounts, model, back, confirm, busy, error }) {
     <dialog ref={dialog} className="auto-review" aria-label="Review automation"
       onCancel={e => { e.preventDefault(); if (!busy) back() }}>
       <h2>Review automation</h2>
-      <p><strong>{rule.name}</strong> · {rule.enabled ? 'On' : 'Paused'}</p>
+      <p><strong>{rule.name}</strong></p>
       <p>{accounts.filter(a => rule.accounts.includes(a.id)).map(a => a.email).join(', ')}</p>
       {rule.hooks.map((hook, i) => {
         const schedule = hook.event === 'schedule'
@@ -46,7 +46,7 @@ function Review({ rule, accounts, model, back, confirm, busy, error }) {
           </div>
         </section>
       })}
-      <p className="auto-note">{model} will receive relevant message or draft content when these events run.</p>
+      <p className="auto-note">{model}{rule.effort && rule.effort !== 'default' ? ' (' + formatEffort(rule.effort) + ')' : ''} will be used for this task.</p>
       {error && <p role="alert">{error}</p>}
       <footer>
         <button disabled={busy} onClick={back}>Edit again</button>
