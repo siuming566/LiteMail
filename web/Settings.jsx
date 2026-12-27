@@ -1,11 +1,11 @@
 import IdentitySettings from './IdentitySettings'
-import { Settings2, Plus, Mail, Send, Sparkles } from 'lucide-react'
+import { Settings2, Plus, Mail, Send, Sparkles, Monitor } from 'lucide-react'
 import './settings.css'
 import ServerFields, { readServers } from './ServerFields'
 import React, { useEffect, useState, useRef } from 'react'
 import { AiForm, CloseSettings } from './AiSettings'
 
-const tabs = ['Accounts', 'Outgoing mail', 'AI Assist']
+const tabs = ['Accounts', 'Outgoing mail', 'AI Assist', 'Appearance']
 const statuses = {
   queued: 'Queued',
   submitting: 'Submitting',
@@ -15,7 +15,14 @@ const statuses = {
   uncertain: 'Uncertain',
 }
 
-export default function Settings({ service, model, close, test }) {
+export default function Settings({
+  service,
+  model,
+  close,
+  test,
+  dark,
+  toggleTheme,
+}) {
   const dialog = useRef()
   const [tab, setTab] = useState(0)
   const [section, setSection] = useState('account')
@@ -189,7 +196,7 @@ export default function Settings({ service, model, close, test }) {
               </span>
               <span>
                 <strong>{a.name || a.email}</strong>
-                <small>{a.email}</small>
+                {a.name && a.name !== a.email && <small>{a.email}</small>}
               </span>
             </button>
           ))}
@@ -222,7 +229,9 @@ export default function Settings({ service, model, close, test }) {
               disabled={busy}
               onClick={() => activate(i)}
             >
-              {React.createElement([Mail, Send, Sparkles][i], { size: 17 })}
+              {React.createElement([Mail, Send, Sparkles, Monitor][i], {
+                size: 17,
+              })}
               {name}
             </button>
           ))}
@@ -573,6 +582,19 @@ export default function Settings({ service, model, close, test }) {
         hidden={tab !== 2}
       >
         {loadedAi && <AiForm service={service} close={close} />}
+      </div>
+      <div
+        role="tabpanel"
+        id="settings-panel-3"
+        aria-labelledby="settings-tab-3"
+        hidden={tab !== 3}
+        tabIndex={0}
+      >
+        <h3>Appearance</h3>
+        <label>
+          <input type="checkbox" checked={dark} onChange={toggleTheme} /> Use
+          dark theme
+        </label>
       </div>
     </dialog>
   )

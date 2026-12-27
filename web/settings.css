@@ -51,6 +51,9 @@
   border-radius: 7px;
   border: 1px solid transparent;
 }
+.mailbox-settings .settings-sidebar .choices button:not(:last-child) {
+  min-height: 48px;
+}
 .settings-sidebar button > span:last-child {
   min-width: 0;
 }
@@ -79,7 +82,7 @@
 .settings-provider[data-provider='gmail'] { color: #ec776e; }
 .settings-provider[data-provider^='yahoo'] { color: #ad88ff; }
 .settings-provider[data-provider='microsoft'] { color: #54bda9; }
-.mailbox-settings [role='tabpanel'] {
+.settings.mailbox-settings [role='tabpanel'] {
   grid-area: 1 / 2;
   padding: 24px 28px 0;
   min-width: 0;
@@ -124,6 +127,10 @@
   border-radius: 0;
   padding: 10px 12px;
 }
+.identity-list button[aria-pressed='true'] .identity-avatar {
+  color: light-dark(#15636b, #9ee9ec);
+  background: light-dark(#cdedf0, #24545f);
+}
 .identity-list button + button { border-top: 1px solid var(--line); }
 .identity-avatar { border-radius: 50%; font-weight: 650; }
 .identity-list .identity-default {
@@ -161,5 +168,5 @@
     padding-top: 0;
   }
   .settings-sidebar button { flex: none; }
-  .mailbox-settings [role='tabpanel'] { grid-area: 2 / 1; padding: 18px 14px 0; }
+  .settings.mailbox-settings [role='tabpanel'] { grid-area: 2 / 1; padding: 18px 14px 0; }
 }

@@ -1162,6 +1162,8 @@ function App({ initial, service, records = [], test }) {
             service={service}
             model={remote}
             close={() => configure(false)}
+            dark={dark}
+            toggleTheme={toggleTheme}
             test={test}
           />
         )}
