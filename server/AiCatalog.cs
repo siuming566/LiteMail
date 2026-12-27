@@ -804,7 +804,7 @@ sealed partial class AiProviders
             {
                 connectionId = alias.ConnectionId;
                 familyId = alias.FamilyId;
-                if (string.IsNullOrEmpty(effort) && !string.IsNullOrEmpty(alias.Effort))
+                if ((string.IsNullOrEmpty(effort) || effort == "default") && !string.IsNullOrEmpty(alias.Effort))
                     effort = alias.Effort;
             }
             else

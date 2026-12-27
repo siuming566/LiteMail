@@ -1,4 +1,21 @@
 import { test, expect } from '@playwright/test'
+import { resolveSurfaceSelection } from '../web/aiState.js'
+
+test('legacy AGY default restores the effort encoded in the profile', () => {
+  const catalog = buildCatalogState()
+  catalog.aliases.push({
+    profileId: 'old',
+    connectionId: 'builtin-agy',
+    familyId: 'gemini-4-neon',
+    effort: 'high',
+  })
+  const selection = { legacyModel: 'profile:old', effort: 'default' }
+  for (const surface of ['chat', 'composer']) {
+    const result = resolveSurfaceSelection(catalog, { selection }, surface)
+    expect(result.status).toBe('ready')
+    expect(result.selection.effort).toBe('high')
+  }
+})
 
 function buildCatalogState() {
   const connections = [

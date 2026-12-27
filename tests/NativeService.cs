@@ -48,11 +48,13 @@ internal sealed partial class MailWindow
         server.MapGet("/api/v1/messages", () => Results.Ok(new { messages = new[] {sample}, more = false }));
         server.MapGet("/api/v1/messages/notice", () => Results.Ok(sample));
         server.MapGet("/api/v1/outbox", () => Results.Ok(Array.Empty<string>()));
-        server.MapGet("/api/v1/ai/models", () => Results.Ok(new[] {
-            new { id = "gpt-6.1-terra", name = "Terra", efforts = new[] { "low", "medium" } }
+        server.MapGet("/api/v1/ai/catalog", () => Results.Ok(new {
+            connections = new[] { new { id = "builtin-codex", kind = "codex", name = "Codex CLI", enabled = true, revision = 1, status = "ready" } },
+            entries = new[] { new { connectionId = "builtin-codex", familyId = "gpt-6.1-terra", displayName = "Terra", efforts = new[] { "low", "medium" } } },
+            aliases = Array.Empty<object>()
         }));
-        server.MapPost("/api/v1/ai/edit", (string model, string effort) =>
-            model == "gpt-6.1-terra" && effort == "medium"
+        server.MapPost("/api/v1/ai/edit", (string connectionId, string familyId, string effort, int connectionRevision) =>
+            connectionId == "builtin-codex" && familyId == "gpt-6.1-terra" && effort == "medium" && connectionRevision == 1
                 ? Results.Ok(new { edit = new { subject = "Native AI test", bodyHtml = "<b>Draft</b>" },
                     usage = new { input = 2000, cached = 1000, output = 120, reasoning = 30 } })
                 : Results.BadRequest());
@@ -131,7 +133,7 @@ internal sealed partial class MailWindow
         var popup = main.editors.Single();
         await Smoke.WaitFor(popup, "!!document.querySelector('.editor')");
         await popup.view.ExecuteScriptAsync("document.querySelector('button[title=\"AI Assist (Ctrl+K)\"]:enabled').click()");
-        await Smoke.WaitFor(popup, "document.querySelector('.assist textarea[name=instruction]')?.rows === 5 && document.querySelector('.assist select').value === 'gpt-6.1-terra'");
+        await Smoke.WaitFor(popup, "document.querySelector('.assist textarea[name=instruction]')?.rows === 5 && document.querySelector('.assist .ai-picker-trigger-label')?.textContent === 'Terra' && !!document.querySelector('.assist .ai-effort-select:enabled')");
         await popup.view.ExecuteScriptAsync("""
             const effort = document.querySelector('.assist select[aria-label="Reasoning effort"]');
             effort.value = 'medium';

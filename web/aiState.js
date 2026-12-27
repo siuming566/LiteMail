@@ -298,7 +298,7 @@ export function resolveAliasSelection(catalog, sel) {
   return {
     connectionId: alias.connectionId,
     familyId: alias.familyId,
-    effort: sel.effort || alias.effort || '',
+    effort: sel.effort && sel.effort !== 'default' ? sel.effort : alias.effort || '',
     displayName: alias.legacyName || sel.displayName || '',
     connectionName: sel.connectionName || '',
   }
