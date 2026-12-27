@@ -21,7 +21,8 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
         {
             return (JsonSerializer.Deserialize<Command[]>(File.ReadAllText(path), Mail.Json) ?? [])
                 .Where(c => c != null && c.Id != Guid.Empty && !string.IsNullOrWhiteSpace(c.Name) &&
-                    Path.IsPathFullyQualified(c.Executable) && c.Arguments != null &&
+                    !string.IsNullOrWhiteSpace(c.Executable) && Path.IsPathFullyQualified(c.Executable) &&
+                    c.Arguments != null && c.Arguments.All(a => a != null) &&
                     (!OperatingSystem.IsWindows() || Path.GetExtension(c.Executable).Equals(".exe", StringComparison.OrdinalIgnoreCase)))
                 .DistinctBy(c => c.Id);
         }

@@ -15,13 +15,15 @@ export default function AiProfiles({ service, changed }) {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   async function load() {
-    setProfiles(await service.api(base))
+    const list = await service.api(base)
+    setProfiles(Array.isArray(list) ? list : [])
+    return Array.isArray(list) ? list : []
   }
   useEffect(() => {
     const controller = new AbortController()
     service
       .api(base, { signal: controller.signal })
-      .then(setProfiles)
+      .then((list) => setProfiles(Array.isArray(list) ? list : []))
       .catch(() => {})
     return () => controller.abort()
   }, [service])
@@ -57,13 +59,8 @@ export default function AiProfiles({ service, changed }) {
                 key: key || undefined,
               },
             })
-            await load()
-            setProfile({
-              ...profile,
-              id: saved.id,
-              key: '',
-              hasKey: !!key || profile.hasKey,
-            })
+            const list = await load()
+            setProfile(list.find((item) => item.id === saved.id) || empty)
             changed()
             setStatus('Profile saved.')
           })
