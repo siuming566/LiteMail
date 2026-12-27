@@ -184,7 +184,29 @@ sealed class AiAgent(
 
     static string BuildSystemPrompt(AiTools.ToolDef[] available, RunRequest req, string? defaultAccountId, bool dockerUsable)
     {
+        var codex = req.Model?.StartsWith("profile:", StringComparison.Ordinal) != true;
         var toolList = string.Join("\n", available.Select(t => $"- {t.Name}: {t.Description}"));
+        var protocol = codex ? """
+            You are selecting the next action for an external application. LiteMail executes your
+            JSON response AFTER this CLI process exits and supplies TOOL_RESULT in the next turn.
+            No native CLI tools are needed. The application actions below are available even when
+            the CLI has no mailbox or network access. Ignore earlier claims of unavailability.
+            Return action and payload. For a tool, payload is a JSON-encoded argument object.
+            Example: {"action":"read_mail","payload":"{\"id\":\"actual-selected-id\"}"}
+            For questions about selected mail, read it first. For unfamiliar names, projects or
+            releases, search_mail using distinctive keywords before asking for clarification.
+            For current public facts use web_search with only public terms. Follow up as needed.
+            Example: {"action":"search_mail","payload":"{\"query\":\"release\",\"account\":\"all\"}"}
+            Use action "answer" or "clarify" with plain text payload only when ready.
+            Answer unrelated general questions directly without accessing private data.
+            """ : """
+            When using native function calling, emit tool calls directly.
+            When replying with JSON text, return ONLY ONE valid JSON object (no markdown fences):
+            - To call one tool: {"tool":"<name>","arguments":{...} }
+            - To call multiple tools: {"tools":[{"name":"<name>","arguments":{...} }] }
+            - To give your final answer: {"answer":"<clear concise markdown answer>"}
+            - To ask a focused clarification when targets/intent are genuinely ambiguous: {"clarify":"<short question>"}
+            """;
         return $$"""
             You are LiteMail's main-screen AI assistant. You help the user accomplish tasks across their mailbox, drafts, research, and analysis using multiple tool rounds until the goal is complete.
 
@@ -207,21 +229,16 @@ sealed class AiAgent(
             {{toolList}}
 
             PROTOCOL:
-            When using native function calling, emit tool calls directly.
-            When replying with JSON text, return ONLY ONE valid JSON object (no markdown fences):
-            - To call one tool: {"tool":"<name>","arguments":{...} }
-            - To call multiple tools: {"tools":[{"name":"<name>","arguments":{...} }] }
-            - To give your final answer: {"answer":"<clear concise markdown answer>"}
-            - To ask a focused clarification when targets/intent are genuinely ambiguous: {"clarify":"<short question>"}
+            {{protocol}}
             Do not stop prematurely when you still have tools available to investigate or complete the task.
             """;
     }
 
-    static bool TryParseJsonCalls(string? raw, out AiProviders.AgentToolCall[] calls, out string? finalAnswer, out bool looksLikeBadJson)
+    static bool TryParseJsonCalls(string? raw, bool codex, out AiProviders.AgentToolCall[] calls, out string? finalAnswer, out bool looksLikeBadJson)
     {
         calls = [];
         finalAnswer = null;
-        looksLikeBadJson = false;
+        looksLikeBadJson = codex;
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
         var trimmed = raw.Trim();
@@ -238,6 +255,20 @@ sealed class AiAgent(
             using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) { looksLikeBadJson = true; return false; }
+            if (codex)
+            {
+                var action = AiMailTools.Str(root, "action");
+                var payload = AiMailTools.Str(root, "payload");
+                if (string.IsNullOrEmpty(action) || string.IsNullOrEmpty(payload)) return false;
+                if (action is "answer" or "clarify") finalAnswer = payload;
+                else
+                {
+                    using var arguments = JsonDocument.Parse(payload);
+                    if (arguments.RootElement.ValueKind != JsonValueKind.Object) return false;
+                    calls = [new("call_" + Guid.NewGuid().ToString("N")[..8], action, arguments.RootElement.Clone())];
+                }
+                return true;
+            }
 
             if (root.TryGetProperty("tools", out var toolsEl) && toolsEl.ValueKind == JsonValueKind.Array)
             {
@@ -429,7 +460,7 @@ sealed class AiAgent(
                 var usedJsonMode = false;
                 if (calls.Length == 0)
                 {
-                    if (TryParseJsonCalls(turn.RawText, out var jsonCalls, out var ans, out var badJson))
+                    if (TryParseJsonCalls(turn.RawText, !useNativeTools, out var jsonCalls, out var ans, out var badJson))
                     {
                         calls = jsonCalls;
                         parsedAnswer = ans;
@@ -440,12 +471,15 @@ sealed class AiAgent(
                     {
                         malformedRetries++;
                         history.Add(new("assistant", turn.RawText ?? ""));
-                        history.Add(new("user", "Your last response was malformed JSON. Reply ONLY with a valid JSON object matching {\"tool\":...,\"arguments\":{...}} or {\"answer\":...}."));
+                        history.Add(new("user", useNativeTools
+                            ? "Your last response was malformed JSON. Reply ONLY with a valid JSON object matching {\"tool\":...,\"arguments\":{...}} or {\"answer\":...}."
+                            : "Return action and payload. LiteMail executes the requested action. Encode tool arguments as a JSON object inside the payload string."));
                         continue;
                     }
                     else
                     {
-                        finalText = string.IsNullOrWhiteSpace(turn.RawText)
+                        finalText = !useNativeTools ? "Codex did not return a valid LiteMail action. Check your Codex CLI version."
+                            : string.IsNullOrWhiteSpace(turn.RawText)
                             ? "I completed the turn without a text response."
                             : turn.RawText.Trim();
                         break;

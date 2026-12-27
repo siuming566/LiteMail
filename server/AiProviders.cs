@@ -79,11 +79,15 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
 
         if (model?.StartsWith(Prefix, StringComparison.Ordinal) != true)
         {
+            var functions = toolSchemas.Select(s => JsonSerializer.SerializeToElement(s, Mail.Json)
+                .GetProperty("function")).ToArray();
             var payload = JsonSerializer.Serialize(new
             {
+                functions,
                 messages = messages.Select(m => new { role = m.Role, content = m.Content, name = m.Name })
             }, Mail.Json);
-            var (text, usage, error) = await AiAssist.RunAgentAsync(systemPrompt, payload, ct, model, effort ?? "low", store);
+            var actions = functions.Select(f => f.GetProperty("name").GetString()!).Append("answer").Append("clarify").ToArray();
+            var (text, usage, error) = await AiAssist.RunAgentAsync(systemPrompt, payload, actions, ct, model, effort ?? "low", store);
             return new(text, [], usage, error);
         }
 

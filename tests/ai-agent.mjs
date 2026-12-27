@@ -79,6 +79,9 @@ async function startServer() {
       LITEMAIL_MODE: 'service',
       LITEMAIL_TEST: '1',
       LITEMAIL_AI_WEB_URL: webEndpoint,
+      LITEMAIL_CODEX: process.execPath,
+      CODEX_HOME: root,
+      NODE_OPTIONS: '--require "' + join(root, 'mock-codex.cjs').replaceAll('\\', '/') + '"',
     },
     stdio: 'pipe',
     windowsHide: true,
@@ -241,6 +244,34 @@ try {
     JSON.stringify([{ id: cliId, name: 'Host CLI', executable: process.execPath, arguments: [cliScript] }]),
   )
 
+  // Exercise the actual Codex stdin / JSONL process boundary without contacting a provider.
+  await writeFile(join(root, 'mock-codex.cjs'), `
+    const fs = require('node:fs')
+    const assert = require('node:assert/strict')
+    const args = process.argv
+    const schema = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1]))
+    const actions = schema.properties.action.enum
+    assert(actions.includes('read_mail') && actions.includes('web_search'))
+    assert(!actions.includes('send_mail') && !actions.includes('delete_mail'))
+    const input = fs.readFileSync(0, 'utf8').trim()
+    assert(input.includes('Selected message IDs: msg-1'))
+    const {functions, messages} = JSON.parse(input.split('\\n').at(-1))
+    assert.deepEqual(functions.find(f => f.name === 'read_mail').parameters.required, ['id'])
+    const last = messages.at(-1).content
+    let response
+    if (last.includes('TOOL_RESULT (web_search)')) {
+      assert(last.includes('Public answer'))
+      response = {action:'answer', payload:'Research complete'}
+    } else if (last.includes('TOOL_RESULT (search_mail)')) {
+      assert(last.includes('Q4 Budget Decisions'))
+      response = {action:'web_search', payload:JSON.stringify({query:'Public calendar'})}
+    } else if (last.includes('TOOL_RESULT (read_mail)')) {
+      assert(last.includes('Thursday works'))
+      response = {action:'search_mail', payload:JSON.stringify({query:'Budget', account:'all'})}
+    } else response = {action:'read_mail', payload:JSON.stringify({id:'msg-1'})}
+    fs.writeSync(1, JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(response)}}))
+    process.exit(0)
+  `)
   await startServer()
 
   // Disable execution mode for the non-Docker portion of tests.
@@ -261,6 +292,11 @@ try {
     },
   })
   seedMessages(acc.id)
+  const cliRun = await runScenario('', 'Check the selected mail and public calendar', null,
+    { selectedIds: ['msg-1'], effort: 'low' })
+  assert.deepEqual(cliRun.events.filter(e => e.event === 'activity').map(e => e.data.tool),
+    ['read_mail', 'search_mail', 'web_search'], JSON.stringify(cliRun.done))
+  assert(JSON.stringify(cliRun.done).includes('Research complete'))
 
   const profile = await api('ai/profiles', {
     method: 'POST',

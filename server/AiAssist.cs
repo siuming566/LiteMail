@@ -183,7 +183,7 @@ static class AiAssist
     }
 
     internal static async Task<(string? Message, Usage? Tokens, string? Error)> RunAgentAsync(
-        string prompt, string json, CancellationToken aborted, string? model, string effort, Store store)
+        string prompt, string json, string[] actions, CancellationToken aborted, string? model, string effort, Store store)
     {
         effort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
         if (string.IsNullOrEmpty(model) ? effort != "low" :
@@ -200,9 +200,11 @@ static class AiAssist
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         start.StandardInputEncoding = new UTF8Encoding(false);
         start.StandardOutputEncoding = Encoding.UTF8;
+        var schemaPath = Path.Combine(start.WorkingDirectory, $"litemail-{Guid.NewGuid():N}.json");
         // Keep Codex strictly read-only with host tools and web search disabled for agent sessions.
         string[] args = [
             "exec", "--json", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+            "--output-schema", schemaPath,
             "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
             "--disable", "multi_agent", "--disable", "skill_search",
             "-c", "web_search=\"disabled\"", "-c", $"model_reasoning_effort=\"{effort}\""
@@ -219,6 +221,16 @@ static class AiAssist
         using var process = new Process { StartInfo = start };
         try
         {
+            await File.WriteAllTextAsync(schemaPath, JsonSerializer.Serialize(new
+            {
+                type = "object", additionalProperties = false,
+                required = new[] { "action", "payload" },
+                properties = new
+                {
+                    action = new { type = "string", @enum = actions },
+                    payload = new { type = "string" }
+                }
+            }), ct);
             process.Start();
             using var stop = ct.Register(() =>
             {
@@ -242,6 +254,11 @@ static class AiAssist
         catch (OperationCanceledException) { return (null, null, aborted.IsCancellationRequested ? "Cancelled." : "AI request timed out."); }
         catch (JsonException) { return (null, null, "Invalid Codex response."); }
         catch (IOException) { return (null, null, "Could not communicate with Codex."); }
+        finally
+        {
+            try { File.Delete(schemaPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     static async Task<IResult> Run(string prompt, string json, CancellationToken aborted,
