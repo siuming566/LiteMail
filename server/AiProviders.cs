@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 
-sealed class AiProviders(Store store, IDataProtector protector, string config)
+sealed partial class AiProviders(Store store, IDataProtector protector, string config)
 {
     internal record Profile(Guid Id, string Name, string Kind, string Endpoint, string Model, string? Key);
     record Command(Guid Id, string Name, string Executable, string[] Arguments);
@@ -40,8 +40,7 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
 
     public AiAssist.Model[] Models() => [
         .. AiAssist.Models(),
-        .. Profiles().Select(p => new AiAssist.Model(Prefix + p.Id,
-            p.Name + " · " + p.Model + " · " + p.Endpoint, ["default"])),
+        .. Profiles().Select(ProfileModel),
         .. Commands().Select(c => new AiAssist.Model(Prefix + c.Id, c.Name + " · Local CLI", ["default"],
             AgentCompatible: false,
             AgentNote: "Local CLI profiles may expose host tools outside LiteMail's guardrails and are disabled for mailbox AI Assist."))
@@ -77,7 +76,11 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
         if (!IsAgentCompatible(model, out var compatError))
             return new(null, [], null, compatError);
 
-        if (model?.StartsWith(Prefix, StringComparison.Ordinal) != true)
+        var profile = FindProfile(model);
+        if (model?.StartsWith(Prefix, StringComparison.Ordinal) == true &&
+            (profile == null || IsCli(profile.Kind) == useNativeTools))
+            return new(null, [], null, "The AI profile changed. Start a new request.");
+        if (!useNativeTools)
         {
             var functions = toolSchemas.Select(s => JsonSerializer.SerializeToElement(s, Mail.Json)
                 .GetProperty("function")).ToArray();
@@ -87,18 +90,34 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
                 messages = messages.Select(m => new { role = m.Role, content = m.Content, name = m.Name })
             }, Mail.Json);
             var actions = functions.Select(f => f.GetProperty("name").GetString()!).Append("answer").Append("clarify").ToArray();
-            var (text, usage, error) = await AiAssist.RunAgentAsync(systemPrompt, payload, actions, ct, model, effort ?? "low", store);
+            if (profile is { Kind: "agy" or "claude" })
+            {
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(TimeSpan.FromMinutes(2));
+                try
+                {
+                    var response = await RunProvider(profile, systemPrompt + "\nReturn only JSON with string fields action and payload.\n" + payload, limit.Token);
+                    return new(response, [], null, null);
+                }
+                catch (OperationCanceledException) { return new(null, [], null, "CLI cancelled or timed out."); }
+                catch (Exception ex) when (CliFailure(ex)) { return new(null, [], null, CliHelp(profile.Kind)); }
+            }
+            var (text, usage, error) = await AiAssist.RunAgentAsync(systemPrompt, payload, actions, ct, profile?.Model ?? model, effort ?? "low", store);
             return new(text, [], usage, error);
         }
 
-        var id = Guid.Parse(model[Prefix.Length..]);
-        var profile = Profiles().Find(p => p.Id == id);
         if (profile == null) return new(null, [], null, "AI profile unavailable.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         try
         {
+            if (profile.Kind == "anthropic")
+            {
+                var system = systemPrompt + "\nLiteMail runs tools from your JSON replies. Return only JSON.\n" +
+                    JsonSerializer.Serialize(toolSchemas, Mail.Json);
+                return new(await Anthropic(profile, system, messages, timeout.Token), [], null, null);
+            }
             return profile.Kind == "ollama"
                 ? await AgentOllamaAsync(profile, systemPrompt, messages, timeout.Token)
                 : await AgentOpenAiAsync(profile, systemPrompt, messages, toolSchemas, useNativeTools, timeout.Token);
@@ -267,14 +286,22 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
     public void Map(WebApplication app)
     {
         app.MapGet("/api/v1/ai/models", () => Results.Ok(Models()));
+        app.MapGet("/api/v1/ai/cli/{kind}", CliInfo);
         app.MapGet("/api/v1/ai/profiles", () => Profiles().Select(p => new
         {
             p.Id, p.Name, p.Kind, p.Endpoint, p.Model, hasKey = p.Key != null
         }));
         app.MapPost("/api/v1/ai/profiles", (Profile p) =>
         {
-            if (p.Kind is not ("compatible" or "ollama") || !ValidEndpoint(p.Endpoint) ||
-                string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 100 ||
+            if (IsCli(p.Kind))
+            {
+                if (!ValidCliModel(p.Model) || p.Key is { Length: > 0 } || !string.IsNullOrEmpty(p.Endpoint))
+                    return Results.BadRequest(new { error = "CLI profiles accept only a model ID and name." });
+                p = p with { Endpoint = "", Key = null };
+            }
+            else if (p.Kind is not ("compatible" or "ollama" or "anthropic") || !ValidEndpoint(p.Endpoint))
+                return Results.BadRequest(new { error = "Use HTTPS or loopback HTTP." });
+            if (string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 100 ||
                 string.IsNullOrWhiteSpace(p.Model) || p.Model.Length > 200 ||
                 p.Key is { Length: > 4096 } || p.Key?.Any(char.IsControl) == true)
                 return Results.BadRequest(new { error = "Check profile details. Use HTTPS or loopback HTTP." });
@@ -314,6 +341,8 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
             return Results.BadRequest(new { error = "Enter an instruction and keep the draft under the size limit." });
         if (!Guid.TryParse(model[Prefix.Length..], out var id)) return Results.BadRequest();
         var profile = Profiles().Find(p => p.Id == id);
+        if (profile?.Kind == "codex")
+            return await AiAssist.Edit(input, aborted, profile.Model, effort ?? ProfileModel(profile).Efforts[0], store);
         var command = profile == null ? Commands().FirstOrDefault(c => c.Id == id) : null;
         if (command == null && profile == null)
             return Results.BadRequest(new { error = "AI profile unavailable. Select another model." });
@@ -321,13 +350,17 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
         timeout.CancelAfter(TimeSpan.FromMinutes(2));
         try
         {
-            var output = profile != null ? await Chat(profile, input, timeout.Token)
-                : await Run(command!, input, timeout.Token);
+            var prompt = AiAssist.Prompt + "\n" + input.GetRawText();
+            var output = profile == null ? await Run(command!, prompt, timeout.Token)
+                : IsCli(profile.Kind) ? await RunProvider(profile, prompt, timeout.Token)
+                : await Chat(profile, input, timeout.Token);
             var edit = JsonSerializer.Deserialize<JsonElement>(output);
             if (edit.ValueKind != JsonValueKind.Object) throw new JsonException();
             return Results.Ok(new { edit });
         }
         catch (OperationCanceledException) { return Failure("AI request cancelled or timed out."); }
+        catch (Exception ex) when (profile != null && IsCli(profile.Kind) && CliFailure(ex))
+        { return Failure(CliHelp(profile.Kind)); }
         catch (JsonException) { return Failure("The provider did not return a JSON edit."); }
         catch (HttpRequestException ex) when ((int?)ex.StatusCode is 401 or 403)
         { return Failure("The provider rejected authentication. Check the API key and permissions."); }
@@ -338,8 +371,32 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
 
     static IResult Failure(string error) => Results.Json(new { error }, statusCode: 502);
 
+    async Task<string> Anthropic(Profile profile, string system, List<AgentMessage> messages, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, profile.Endpoint + "/messages");
+        request.Headers.Add("anthropic-version", "2023-06-01");
+        if (profile.Key != null) request.Headers.Add("x-api-key", protector.Unprotect(profile.Key));
+        request.Content = JsonContent.Create(new
+        {
+            model = profile.Model, max_tokens = 8192, system,
+            messages = messages.Select(m => new { role = m.Role, content = m.Content ?? "" })
+        });
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        using var json = JsonDocument.Parse(await Read(reader, ct));
+        if (!json.RootElement.TryGetProperty("content", out var blocks) || blocks.ValueKind != JsonValueKind.Array)
+            throw new JsonException();
+        var text = string.Concat(blocks.EnumerateArray().Where(b => b.TryGetProperty("text", out _))
+            .Select(b => b.GetProperty("text").GetString()));
+        if (string.IsNullOrWhiteSpace(text)) throw new JsonException();
+        return Unfence(text);
+    }
+
     async Task<string> Chat(Profile profile, JsonElement input, CancellationToken ct)
     {
+        if (profile.Kind == "anthropic")
+            return await Anthropic(profile, AiAssist.Prompt, [new("user", input.GetRawText())], ct);
         var ollama = profile.Kind == "ollama";
         using var request = new HttpRequestMessage(HttpMethod.Post, profile.Endpoint +
             (ollama ? "/api/chat" : "/chat/completions"));
@@ -364,16 +421,14 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
             choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0 ? choices[0] : root;
         if (!item.TryGetProperty("message", out var message) || !message.TryGetProperty("content", out var content) ||
             content.ValueKind != JsonValueKind.String) throw new JsonException();
-        var result = content.GetString()!.Trim();
-        if (result.StartsWith("```json\n") && result.EndsWith("```")) result = result[8..^3].Trim();
-        return result;
+        return Unfence(content.GetString()!);
     }
 
-    static async Task<string> Run(Command command, JsonElement input, CancellationToken ct)
+    static async Task<string> Run(Command command, string input, CancellationToken ct, string? directory = null)
     {
         var start = new ProcessStartInfo(command.Executable)
         {
-            WorkingDirectory = Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = directory ?? Path.GetTempPath(), UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8
         };
@@ -392,7 +447,7 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
         {
             var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             var output = Read(process.StandardOutput, ct);
-            await process.StandardInput.WriteAsync((AiAssist.Prompt + "\n" + input.GetRawText()).AsMemory(), ct);
+            await process.StandardInput.WriteAsync(input.AsMemory(), ct);
             process.StandardInput.Close();
             var result = await output;
             await process.WaitForExitAsync(ct);

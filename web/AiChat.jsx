@@ -28,7 +28,7 @@ export default function AiChat({
   onUiAction,
   onRunning,
 }) {
-  const [saved] = useState(defaults)
+  const [saved, setSaved] = useState(defaults)
   const models = useModels(service, true)
   const [options, setOptions] = useState(() => ({
     model: saved.model || '',
@@ -40,6 +40,15 @@ export default function AiChat({
   const listRef = useRef(null)
   const textareaRef = useRef(null)
   const persistHistory = saved.persistHistory !== false
+  useEffect(() => {
+    function update() {
+      const next = defaults()
+      setSaved(next)
+      setOptions(next)
+    }
+    window.addEventListener('ai-defaults-changed', update)
+    return () => window.removeEventListener('ai-defaults-changed', update)
+  }, [])
 
   const chat = useAiChat({
     service,
@@ -275,9 +284,7 @@ export default function AiChat({
                     type="button"
                     key={file.id}
                     className="ai-ref-chip"
-                    onClick={() =>
-                      chat.downloadFile(chat.conversationId, file)
-                    }
+                    onClick={() => chat.downloadFile(chat.conversationId, file)}
                   >
                     <Download size={12} /> {file.name}
                   </button>
@@ -301,9 +308,9 @@ export default function AiChat({
                 </button>
                 {msg.usage && (
                   <span>
-                    {(
-                      msg.usage.input + msg.usage.output
-                    ).toLocaleString('en-GB')}{' '}
+                    {(msg.usage.input + msg.usage.output).toLocaleString(
+                      'en-GB',
+                    )}{' '}
                     tokens
                   </span>
                 )}
@@ -379,9 +386,7 @@ export default function AiChat({
             aria-label="AI chat reasoning effort"
             disabled={!models || chat.running}
             value={current.effort}
-            onChange={(e) =>
-              setOptions({ ...current, effort: e.target.value })
-            }
+            onChange={(e) => setOptions({ ...current, effort: e.target.value })}
           >
             {(selectedModel?.efforts || ['low']).map((lvl) => (
               <option key={lvl} value={lvl}>

@@ -17,12 +17,21 @@ const fixture = createServer(async (req, res) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString())
-  requests.push({ path: req.url, auth: req.headers.authorization, body })
+  requests.push({
+    path: req.url,
+    auth: req.headers.authorization,
+    key: req.headers['x-api-key'],
+    body,
+  })
   const message = { content: '{"subject":"Connection test"}' }
   res.setHeader('Content-Type', 'application/json')
   res.end(
     JSON.stringify(
-      req.url === '/api/chat' ? { message } : { choices: [{ message }] },
+      req.url === '/v1/messages'
+        ? { content: [{ type: 'text', text: message.content }] }
+        : req.url === '/api/chat'
+          ? { message }
+          : { choices: [{ message }] },
     ),
   )
 })
@@ -137,6 +146,32 @@ try {
   assert.equal(requests[1].path, '/api/chat')
   assert.equal(requests[1].body.format, 'json')
   assert(requests.every((r) => r.body.stream === false))
+  const anthropic = await api('profiles', { ...compatible, kind: 'anthropic' })
+  assert.equal(
+    (await api('profiles/' + anthropic.id + '/test', {})).edit.subject,
+    'Connection test',
+  )
+  assert.equal(requests.at(-1).path, '/v1/messages')
+  assert.equal(requests.at(-1).key, key)
+  assert(requests.at(-1).body.system.includes('LiteMail'))
+  for (const kind of ['codex', 'agy', 'claude']) {
+    const p = { kind, name: 'Test CLI', model: 'test-model', endpoint: '' }
+    await api('profiles', { ...p, model: '--flag' }, 'POST', 400)
+    await api(
+      'profiles',
+      { ...p, endpoint: 'https://example.org' },
+      'POST',
+      400,
+    )
+    await api('profiles', { ...p, key }, 'POST', 400)
+    const saved = await api('profiles', p)
+    assert(
+      (await api('models')).some(
+        (m) => m.id === 'profile:' + saved.id && m.agentCompatible,
+      ),
+    )
+    await api('profiles/' + saved.id, undefined, 'DELETE', 204)
+  }
   await api('profiles', {
     ...compatible,
     id,

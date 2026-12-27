@@ -185,6 +185,58 @@ function mockService(page, { onRequest } = {}) {
   return { setup, requested, resetStream: () => { releaseStream = null } }
 }
 
+test('provider setup separates local logins from API credentials', async ({
+  page,
+}) => {
+  await mockService(page).setup()
+  await page.route('**/ai/cli/*', (r) =>
+    r.fulfill({
+      json: r.request().url().endsWith('/claude')
+        ? { installed: false }
+        : { installed: true, models: [{ id: 'fixture', name: 'Test model' }] },
+    }),
+  )
+  let profile
+  await page.route('**/ai/profiles', (r) => {
+    if (r.request().method() === 'POST') {
+      profile = { ...r.request().postDataJSON(), id: 'saved' }
+      return r.fulfill({ json: profile })
+    }
+    return r.fulfill({ json: profile ? [profile] : [] })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('synthetic')
+  await page.getByText('Connect', { exact: true }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('tab', { name: 'AI Assist' }).click()
+  await page.getByText('Manage AI provider profiles').click()
+  const form = page.locator('.ai-profiles')
+  const provider = form.getByRole('combobox', { name: 'Provider', exact: true })
+  await provider.selectOption('anthropic')
+  await expect(form.getByLabel('Base URL')).toHaveValue(
+    'https://api.anthropic.com/v1',
+  )
+  await form.getByLabel('API key').fill('fixture-secret')
+  await provider.selectOption('claude')
+  await expect(form.getByText(/not found/)).toBeVisible()
+  await expect(form.getByText('Save profile')).toBeDisabled()
+  for (const kind of ['codex', 'agy']) {
+    await provider.selectOption(kind)
+    await expect(form.getByLabel('API key')).toHaveCount(0)
+    await form.getByLabel('CLI model').selectOption('fixture')
+  }
+  await form.getByLabel('Name', { exact: true }).fill('My CLI')
+  await form.getByText('Save profile').click()
+  await expect(form.getByText('Profile saved.')).toBeVisible()
+  expect(profile).toEqual({
+    id: 'saved',
+    name: 'My CLI',
+    kind: 'agy',
+    model: 'fixture',
+    endpoint: '',
+  })
+})
+
 test('cold start makes zero AI calls while chat panel stays hidden', async ({ page }) => {
   const mock = mockService(page)
   await mock.setup()

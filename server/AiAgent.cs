@@ -182,11 +182,10 @@ sealed class AiAgent(
         catch (OperationCanceledException) { }
     }
 
-    static string BuildSystemPrompt(AiTools.ToolDef[] available, RunRequest req, string? defaultAccountId, bool dockerUsable)
+    static string BuildSystemPrompt(AiTools.ToolDef[] available, RunRequest req, string? defaultAccountId, bool dockerUsable, bool actionProtocol)
     {
-        var codex = req.Model?.StartsWith("profile:", StringComparison.Ordinal) != true;
         var toolList = string.Join("\n", available.Select(t => $"- {t.Name}: {t.Description}"));
-        var protocol = codex ? """
+        var protocol = actionProtocol ? """
             You are selecting the next action for an external application. LiteMail executes your
             JSON response AFTER this CLI process exits and supplies TOOL_RESULT in the next turn.
             No native CLI tools are needed. The application actions below are available even when
@@ -234,11 +233,11 @@ sealed class AiAgent(
             """;
     }
 
-    static bool TryParseJsonCalls(string? raw, bool codex, out AiProviders.AgentToolCall[] calls, out string? finalAnswer, out bool looksLikeBadJson)
+    static bool TryParseJsonCalls(string? raw, bool actionProtocol, out AiProviders.AgentToolCall[] calls, out string? finalAnswer, out bool looksLikeBadJson)
     {
         calls = [];
         finalAnswer = null;
-        looksLikeBadJson = codex;
+        looksLikeBadJson = actionProtocol;
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
         var trimmed = raw.Trim();
@@ -255,7 +254,7 @@ sealed class AiAgent(
             using var doc = JsonDocument.Parse(trimmed);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) { looksLikeBadJson = true; return false; }
-            if (codex)
+            if (actionProtocol)
             {
                 var action = AiMailTools.Str(root, "action");
                 var payload = AiMailTools.Str(root, "payload");
@@ -386,7 +385,8 @@ sealed class AiAgent(
             var defaultAccount = AiMailTools.ResolveAccountId(mailbox, req.Account, null);
             var availableTools = tools.ListTools(dockerUsable);
             var schemas = availableTools.Select(t => t.Schema).ToArray();
-            var systemPrompt = BuildSystemPrompt(availableTools, req, defaultAccount, dockerUsable);
+            var useNativeTools = !providers.UsesActionProtocol(req.Model);
+            var systemPrompt = BuildSystemPrompt(availableTools, req, defaultAccount, dockerUsable, !useNativeTools);
 
             var runCtx = new AiTools.RunContext(
                 ConversationId: conv.Id,
@@ -427,8 +427,6 @@ sealed class AiAgent(
                 if (msg.Role is "user" or "assistant")
                     history.Add(new(msg.Role, msg.Text));
             }
-
-            var useNativeTools = req.Model?.StartsWith("profile:", StringComparison.Ordinal) == true;
 
             for (int round = 1; round <= MaxRounds; round++)
             {
@@ -478,7 +476,7 @@ sealed class AiAgent(
                     }
                     else
                     {
-                        finalText = !useNativeTools ? "Codex did not return a valid LiteMail action. Check your Codex CLI version."
+                        finalText = !useNativeTools ? "The CLI did not return a valid LiteMail action. Check the provider and model."
                             : string.IsNullOrWhiteSpace(turn.RawText)
                             ? "I completed the turn without a text response."
                             : turn.RawText.Trim();

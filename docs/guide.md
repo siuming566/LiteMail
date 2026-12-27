@@ -179,7 +179,14 @@ In **Settings → AI Assist**, open **Manage AI provider profiles** to save name
 - Remote origins require HTTPS. Loopback endpoints may use HTTP. API keys are encrypted with a separate Data Protection purpose and are never returned to the browser. Changing the endpoint or provider clears the saved key unless you enter a replacement.
 - Built-in Codex keeps its existing model picker, reasoning effort settings and usage counters. External profiles use their provider's default reasoning settings. Usage counters currently cover Codex.
 
-#### Local CLI profiles
+- **Claude API (Anthropic)** uses the Messages API. Enter the base URL through `/v1`, your Claude model ID and Anthropic API key.
+- **Codex CLI** uses the existing server login and model cache. You can choose models directly in **Default model** or save a named shortcut.
+- **Antigravity CLI (agy)** loads the models available to your signed-in AGY account, including Claude if offered. Sign in with `agy login`. AGY may keep its own session history even if LiteMail history is off.
+- **Claude Code CLI** uses the standalone Claude executable and its login. Choose Sonnet, Opus or Haiku. This is separate from Claude through AGY and the Anthropic API.
+
+Install the CLI on the mail server, sign in as the service user and restart the service after PATH changes. Select **Provider**, **CLI model**, enter a name and choose **Save profile**. Use **Test saved profile** to verify access. Detection alone does not confirm sign-in. CLI profiles use the credentials of the mail service user. Only grant access to trusted users. Web search still requires Codex.
+
+#### Custom local CLI profiles
 
 On the machine running the LiteMail service, create `config/ai-cli.json` in the data directory. Use a unique GUID for each profile and an absolute executable path. On Windows, use an executable such as a trusted Node or Python interpreter with your adapter as a fixed argument. The adapter reads the full prompt from stdin and writes one JSON edit object to stdout. Send diagnostics to stderr. Profiles appear in the model picker when reopened.
 

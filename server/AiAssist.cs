@@ -46,7 +46,7 @@ static class AiAssist
         Never include the quoted conversation in the body or invent facts.
         """;
 
-    static ProcessStartInfo Launcher()
+    internal static ProcessStartInfo Launcher()
     {
         var configured = Environment.GetEnvironmentVariable("LITEMAIL_CODEX");
         if (!string.IsNullOrWhiteSpace(configured)) return new(configured);

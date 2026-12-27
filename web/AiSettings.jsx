@@ -20,8 +20,15 @@ export function defaults() {
   }
 }
 
-export function useModels(service, enabled, revision = 0) {
+export function useModels(service, enabled) {
   const [models, setModels] = useState(null)
+  const [updates, refresh] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const reload = () => refresh((n) => n + 1)
+    window.addEventListener('ai-profiles-changed', reload)
+    return () => window.removeEventListener('ai-profiles-changed', reload)
+  }, [enabled])
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -35,7 +42,7 @@ export function useModels(service, enabled, revision = 0) {
         if (!controller.signal.aborted) setModels([])
       })
     return () => controller.abort()
-  }, [service, enabled, revision])
+  }, [service, enabled, updates])
   return models
 }
 
@@ -252,19 +259,19 @@ export function AiSettings({ service, close }) {
 
 export function AiForm({ service, close }) {
   const [value, setValue] = useState(defaults)
-  const [revision, refresh] = useState(0)
-  const models = useModels(service, true, revision)
+  const models = useModels(service, true)
   function save(e) {
     e.preventDefault()
     const next = resolveOptions(models, value)
     localStorage.setItem(storageKey, JSON.stringify(next))
+    window.dispatchEvent(new Event('ai-defaults-changed'))
     close(next)
   }
   return (
     <>
       <AiProfiles
         service={service}
-        changed={() => refresh((value) => value + 1)}
+        changed={() => window.dispatchEvent(new Event('ai-profiles-changed'))}
       />
       <form onSubmit={save}>
         <ModelFields
@@ -273,7 +280,7 @@ export function AiForm({ service, close }) {
           onChange={setValue}
           defaultsMode
         />
-        <small>Override either setting in the composer for one draft.</small>
+        <small>Override these defaults in mailbox chat or in the composer.</small>
         <label>
           <input
             type="checkbox"

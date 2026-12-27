@@ -8,12 +8,34 @@ const empty = {
   key: '',
 }
 const base = 'ai/profiles'
+const cli = {
+  codex: 'Codex CLI',
+  agy: 'Antigravity CLI (agy)',
+  claude: 'Claude Code CLI',
+}
 
 export default function AiProfiles({ service, changed }) {
   const [profiles, setProfiles] = useState([])
   const [profile, setProfile] = useState(empty)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
+  const [info, setInfo] = useState(null)
+  const [revision, refresh] = useState(0)
+  const local = cli[profile.kind]
+  useEffect(() => {
+    if (!local) return
+    const controller = new AbortController()
+    setInfo(null)
+    service
+      .api('ai/cli/' + profile.kind, { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setInfo(data)
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) setInfo({ warning: err.message })
+      })
+    return () => controller.abort()
+  }, [service, local, profile.kind, revision])
   async function load() {
     const list = await service.api(base)
     setProfiles(Array.isArray(list) ? list : [])
@@ -70,9 +92,10 @@ export default function AiProfiles({ service, changed }) {
           Profile
           <select
             value={profile.id || ''}
-            onChange={(e) =>
+            onChange={(e) => {
+              setStatus('')
               setProfile(profiles.find((p) => p.id === e.target.value) || empty)
-            }
+            }}
           >
             <option value="">New profile</option>
             {profiles.map((p) => (
@@ -83,6 +106,88 @@ export default function AiProfiles({ service, changed }) {
           </select>
         </label>
         <label>
+          Provider
+          <select
+            value={profile.kind}
+            onChange={(e) => {
+              setStatus('')
+              patch({
+                kind: e.target.value,
+                model: '',
+                hasKey: false,
+                endpoint: cli[e.target.value]
+                  ? ''
+                  : e.target.value === 'anthropic'
+                    ? 'https://api.anthropic.com/v1'
+                    : e.target.value === 'ollama'
+                      ? 'http://localhost:11434'
+                      : empty.endpoint,
+                key: '',
+              })
+            }}
+          >
+            <option value="compatible">OpenAI-compatible API</option>
+            <option value="anthropic">Claude API (Anthropic)</option>
+            <option value="ollama">Ollama</option>
+            {Object.entries(cli).map(([kind, label]) => (
+              <option key={kind} value={kind}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {local && (
+          <>
+            <small role="status">
+              {!info
+                ? 'Checking the mail server…'
+                : info.warning ||
+                  (info.installed
+                    ? local + ' detected. Use the CLI login on the mail server.'
+                    : local +
+                      ' not found. Install and sign in on the mail server, then restart the service.')}
+              {profile.kind === 'codex' &&
+                ' Codex models are already available under Default model. Save a profile only for a named shortcut.'}
+              {profile.kind === 'agy' &&
+                ' The model list includes Claude when available. Antigravity may retain session history.'}
+              {profile.kind === 'claude' &&
+                ' You can also use Claude models through Antigravity CLI.'}
+            </small>
+            <button
+              type="button"
+              disabled={busy || !info}
+              onClick={() => refresh((n) => n + 1)}
+            >
+              Refresh CLI models
+            </button>
+            <label>
+              CLI model
+              <select
+                required
+                value={profile.model}
+                onChange={(e) => patch({ model: e.target.value })}
+              >
+                <option value="">Select a model</option>
+                {profile.model &&
+                  !info?.models?.some((m) => m.id === profile.model) && (
+                    <option value={profile.model}>{profile.model}</option>
+                  )}
+                {info?.models?.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} · {m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {info?.installed && !info.models?.length && (
+              <small>
+                No models found. Sign in and run {profile.kind} once on the mail
+                server, then refresh.
+              </small>
+            )}
+          </>
+        )}
+        <label>
           Name
           <input
             required
@@ -90,59 +195,45 @@ export default function AiProfiles({ service, changed }) {
             onChange={(e) => patch({ name: e.target.value })}
           />
         </label>
-        <label>
-          Provider
-          <select
-            value={profile.kind}
-            onChange={(e) =>
-              patch({
-                kind: e.target.value,
-                endpoint:
-                  e.target.value === 'ollama'
-                    ? 'http://localhost:11434'
-                    : empty.endpoint,
-                key: '',
-              })
-            }
-          >
-            <option value="compatible">OpenAI-compatible API</option>
-            <option value="ollama">Ollama</option>
-          </select>
-        </label>
-        <label>
-          Base URL
-          <input
-            type="url"
-            required
-            value={profile.endpoint}
-            onChange={(e) => patch({ endpoint: e.target.value })}
-          />
-        </label>
-        <label>
-          Model ID
-          <input
-            required
-            value={profile.model}
-            onChange={(e) => patch({ model: e.target.value })}
-          />
-        </label>
-        <label>
-          API key
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={profile.key || ''}
-            placeholder={
-              profile.hasKey ? 'Leave blank to keep saved key' : 'If required'
-            }
-            onChange={(e) => patch({ key: e.target.value })}
-          />
-        </label>
-        <small>
-          Remote endpoints need HTTPS. A saved key is kept only for the same
-          provider and URL. Local CLI profiles are configured in
-          config/ai-cli.json on the mail server.
-        </small>
+        {!local && (
+          <>
+            <label>
+              Base URL
+              <input
+                type="url"
+                required
+                value={profile.endpoint}
+                onChange={(e) => patch({ endpoint: e.target.value })}
+              />
+            </label>
+            <label>
+              Model ID
+              <input
+                required
+                value={profile.model}
+                onChange={(e) => patch({ model: e.target.value })}
+              />
+            </label>
+            <label>
+              API key
+              <input
+                type="password"
+                autoComplete="new-password"
+                value={profile.key || ''}
+                placeholder={
+                  profile.hasKey
+                    ? 'Leave blank to keep saved key'
+                    : 'If required'
+                }
+                onChange={(e) => patch({ key: e.target.value })}
+              />
+            </label>
+            <small>
+              Remote endpoints need HTTPS. A saved key is kept only for the same
+              provider and URL.
+            </small>
+          </>
+        )}
         <div className="ai-actions">
           {profile.id && (
             <>
@@ -184,7 +275,9 @@ export default function AiProfiles({ service, changed }) {
               </button>
             </>
           )}
-          <button disabled={busy}>Save profile</button>
+          <button disabled={busy || (!!local && !info?.installed)}>
+            Save profile
+          </button>
         </div>
         {status && <p role="status">{status}</p>}
       </form>
