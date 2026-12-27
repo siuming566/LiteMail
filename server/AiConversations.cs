@@ -144,10 +144,23 @@ sealed class AiConversations(Store store, string dataDir)
         return hadMem || rows > 0;
     }
 
-    public void CleanupTransient(string id)
+    // Run only under the server's exclusive data lock, before serving or after stopping.
+    // A forced exit can leave temporary files behind until the next startup.
+    public void CleanupTemporaryOutputs()
     {
-        transient.TryRemove(id, out _);
-        DeleteOutputDir(id);
+        if (!Directory.Exists(OutputsRoot)) return;
+        var saved = store.Query("SELECT id FROM ai_conversations", r => r.GetString(0))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (LinkedCache()) return;
+            foreach (var dir in Directory.EnumerateDirectories(OutputsRoot))
+            {
+                var id = Path.GetFileName(dir);
+                if (IsSafeId(id) && !saved.Contains(id)) DeleteOutputDir(id);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     void Trim()
@@ -166,11 +179,18 @@ sealed class AiConversations(Store store, string dataDir)
     {
         try
         {
-            var dir = ConversationOutputDir(id);
-            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            var dir = new DirectoryInfo(ConversationOutputDir(id));
+            if (!dir.Exists || IsLink(dir) || LinkedCache()) return;
+            foreach (var file in dir.EnumerateFiles())
+                if (Guid.TryParseExact(file.Name, "N", out _) && !IsLink(file)) file.Delete();
+            if (!dir.EnumerateFileSystemInfos().Any()) dir.Delete();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
+
+    static bool IsLink(FileSystemInfo entry) => entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+    bool LinkedCache() => IsLink(new DirectoryInfo(Path.Combine(dataDir, "cache"))) ||
+                          IsLink(new DirectoryInfo(OutputsRoot));
 
     public FileMeta SaveOutputFile(string convId, string name, byte[] bytes, string? contentType = null)
     {

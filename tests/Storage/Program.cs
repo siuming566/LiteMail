@@ -10,6 +10,29 @@ var timer = Stopwatch.StartNew();
 using (var store = new Store(root, protector))
 {
     store.Initialize();
+    {
+        var chats = new AiConversations(store, root);
+        var saved = chats.CreateOrGet(null, null, true, "Saved");
+        var temporary = chats.CreateOrGet(null, null, false, "Temporary");
+        var output = chats.SaveOutputFile(saved.Id, "report.txt", [42]);
+        var cache = Path.Combine(root, "cache", "ai-outputs");
+        chats.SaveOutputFile(temporary.Id, "temporary.txt", [1]);
+        Check(Directory.Exists(Path.Combine(cache, temporary.Id)));
+        chats.CleanupTemporaryOutputs();
+        Check(!Directory.Exists(Path.Combine(cache, temporary.Id)));
+
+        var interrupted = chats.CreateOrGet(null, null, false, "Interrupted");
+        var leftover = chats.SaveOutputFile(interrupted.Id, "partial.txt", [2]);
+        var folder = Path.Combine(cache, interrupted.Id);
+        File.WriteAllText(Path.Combine(folder, "unrelated.txt"), "keep");
+        var restarted = new AiConversations(store, root);
+        restarted.CleanupTemporaryOutputs();
+        Check(!File.Exists(Path.Combine(folder, leftover.Id)));
+        Check(File.Exists(Path.Combine(folder, "unrelated.txt")));
+        Check(restarted.ReadOutputFile(saved.Id, output.Id)?.Bytes is [42]);
+        Check(restarted.Delete(saved.Id) && !Directory.Exists(Path.Combine(cache, saved.Id)));
+        Console.WriteLine("Temporary output cleanup, crash recovery and saved report retention passed");
+    }
     const string events = """
         {"type":"thread.started"}
         {"type":"item.completed","item":{"type":"agent_message","text":"first"}}

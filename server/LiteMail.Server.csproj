@@ -11,6 +11,10 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Microsoft.Identity.Client" Version="4.94.0" />
     <Content Include="../web/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Container builds omit the optional runner from their build context. -->
+    <Content Include="../docker/runner/Dockerfile" Link="docker/runner/Dockerfile"
+             Condition="Exists('../docker/runner/Dockerfile')"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="RequireWebBuild" BeforeTargets="PrepareForBuild" Condition="!Exists('../web/dist/index.html')">
     <Error Text="Run npm run build from the repository root before building the server." />

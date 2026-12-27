@@ -167,6 +167,8 @@ if (mode == "service")
         .CreateProtector("AiProfiles.v1"), Path.Combine(data, "config"));
     aiProviders.Map(app);
     var aiConversations = new AiConversations(store, data);
+    aiConversations.CleanupTemporaryOutputs();
+    app.Lifetime.ApplicationStopped.Register(aiConversations.CleanupTemporaryOutputs);
     var aiExecution = new AiExecution(data);
     app.Lifetime.ApplicationStopping.Register(() => aiExecution.Dispose());
     aiExecution.Map(app);
