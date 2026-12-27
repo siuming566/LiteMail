@@ -61,7 +61,11 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
   const { catalog, loading, refreshAll, addManualModel } = useAiCatalog(service)
   const [rules, setRules] = useState([])
   const [draft, setDraft] = useState(() => newRule(accounts))
-  const [dirty, setDirty] = useState(false)
+  const [original, setOriginal] = useState(draft)
+  const dirty = ['name', 'text', 'connectionId', 'familyId', 'effort'].some(
+    key => (draft[key] ?? '') !== (original[key] ?? ''),
+  ) || draft.accounts.length !== original.accounts.length ||
+    draft.accounts.some(id => !original.accounts.includes(id))
   const [busy, setBusy] = useState('Loading…')
   const [error, setError] = useState('')
   const [review, setReview] = useState(null)
@@ -76,21 +80,24 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
     const controller = new AbortController()
     service.api('automation/sets', { signal: controller.signal }).then(items => {
       setRules(items)
-      if (items.length) setDraft(items[0])
+      if (items.length) {
+        setDraft(items[0])
+        setOriginal(items[0])
+      }
     }).catch(e => { if (!controller.signal.aborted) setError(e.message) })
       .finally(() => { if (!controller.signal.aborted) setBusy('') })
     return () => { controller.abort(); root.close() }
   }, [service])
 
   function select(rule) {
-    setDraft(rule || newRule(accounts))
-    setDirty(false)
+    const next = rule || newRule(accounts)
+    setDraft(next)
+    setOriginal(next)
     setReview(null)
     setError('')
   }
   function edit(patch) {
     setDraft({ ...draft, ...patch })
-    setDirty(true)
     setError('')
   }
   function canLeave() {
@@ -108,13 +115,16 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
     finally { setBusy('') }
   }
   function toggle(rule) {
-    if (!rule.id || (rule.id === draft.id && dirty)) {
+    if (!rule.id) {
       edit({ enabled: !draft.enabled })
       return
     }
     post('toggle', { id: rule.id, version: rule.version, enabled: !rule.enabled }, 'Updating…', items => {
       setRules(items)
-      if (rule.id === draft.id) select(items.find(item => item.id === rule.id))
+      if (rule.id === draft.id) {
+        const updated = items.find(item => item.id === rule.id)
+        setDraft(current => ({ ...current, enabled: updated.enabled, version: updated.version }))
+      }
     })
   }
   function save() {
@@ -189,12 +199,12 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
               onManageProviders={() => { if (canLeave()) onManageProviders() }} />
           </div>
           <div className="auto-note" role="status">{busy || error || (draft.id && !draft.hooks?.length
-            ? 'Save to review these previous instructions before enabling.'
+            ? <button disabled={!!busy} onClick={save}>Review previous instructions</button>
             : 'Save sends your instructions to the selected model for review.')}</div>
           <footer>
             {draft.id && <button disabled={!!busy} className="auto-delete" onClick={remove}>Delete</button>}
-            <button disabled={!!busy} onClick={close}>Cancel</button>
-            <button disabled={!!busy} className="primary" onClick={save}>Save</button>
+            <button disabled={!!busy || !dirty} onClick={close}>Cancel</button>
+            <button disabled={!!busy || !dirty} className="primary" onClick={save}>Save</button>
           </footer>
         </div>
       </div>
