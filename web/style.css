@@ -187,7 +187,7 @@ footer,
   width: 1.45em;
 }
 .tools .ai-toggle[aria-pressed='true'] > svg {
-  color: var(--blue);
+  color: light-dark(#946200, #ffd43b);
 }
 .tools .lucide-chevron-down {
   width: 0.95em;
