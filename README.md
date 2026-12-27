@@ -35,7 +35,7 @@ Open [the demo](http://127.0.0.1:5173/?demo). Pick one of five fictional account
 | [Standalone](docs/guide.md#standalone) or [Docker](docs/guide.md#docker) | Browser UI with a private data directory and access key |
 | [Provider setup](docs/guide.md#mail-service-preview) | Gmail, Google Workspace, Yahoo, custom IMAP/SMTP and [Microsoft 365 or Outlook.com](docs/guide.md#microsoft-365-and-outlookcom) on Windows. Provider policies may limit sign-in. |
 
-Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts and quoted mail to the AI provider selected in the composer when you submit an instruction. Depending on the provider, this data may leave your device. Review the destination and conversation-history setting before submitting.
+Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts, retrieved messages and quoted mail to the AI provider selected in the composer when you submit an instruction. Depending on the provider, this data may leave your device. Review the destination and conversation-history setting before submitting.
 
 ## Development
 

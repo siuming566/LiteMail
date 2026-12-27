@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { research } from './research'
 import { clean } from './MessageBody'
 import { Maximize2, Minimize2, Settings, Sparkles } from 'lucide-react'
 import {
@@ -13,7 +14,7 @@ import { splitAddresses, valid } from './Recipients'
 const fields = ['To', 'Cc', 'Bcc']
 const key = (s) => s.toLowerCase()
 
-function context(mail, pending, accounts, directory, instruction, include) {
+function context(mail, pending, accounts, instruction, include) {
   const draft = { from: accounts[mail.account], subject: mail.subject }
   for (const field of fields) {
     const list = splitAddresses([mail[key(field)], pending[field]].join(','))
@@ -33,32 +34,16 @@ function context(mail, pending, accounts, directory, instruction, include) {
       body: body || clean(html || ''),
     })
   }
-  const contacts = {}
-  const words = new Set(
-    key(instruction)
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter((w) => w.length >= 3),
-  )
-  for (const [email, name] of Object.entries(directory)) {
-    if (
-      valid(email) &&
-      key(email.split('@')[0] + ' ' + name)
-        .split(/[^\p{L}\p{N}]+/u)
-        .some((w) => words.has(w))
-    )
-      contacts[email] = name
-    if (Object.keys(contacts).length >= 30) break
-  }
-  return { instruction, draft, accounts, contacts, conversation }
+  return { instruction, draft, accounts, conversation }
 }
 
-function validate(result, request) {
+function validate(result, request, addresses) {
   if (result?.error) throw Error(String(result.error))
-  const { accounts, contacts, draft, instruction, conversation } = request
+  const { accounts, draft, instruction, conversation } = request
   const known = new Set(
     [
       ...accounts,
-      ...Object.keys(contacts),
+      ...addresses,
       ...draft.to,
       ...draft.cc,
       ...draft.bcc,
@@ -168,7 +153,7 @@ function BodyMarker({ range, editor }) {
 export function useAssist({
   service,
   accounts,
-  directory,
+  accountId,
   mail,
   pending,
   bcc,
@@ -188,6 +173,9 @@ export function useAssist({
   const models = useModels(service, !!target)
   const preferences = options ?? defaults()
   const { include, model, effort } = resolveOptions(models, preferences)
+  const [scope, setScope] = useState('current')
+  const [status, progress] = useState('')
+  const [approval, prompt] = useState(null)
   const [working, work] = useState(false)
   const [lastRequest, setLastRequest] = useState(null)
   const [error, fail] = useState('')
@@ -228,11 +216,15 @@ export function useAssist({
     )
     fail('')
   }
-  function close(restore = target.range) {
-    tracking.current = false
+  function stop() {
+    prompt(null)
     active.current?.abort()
     active.current = null
     work(false)
+  }
+  function close(restore = target.range) {
+    tracking.current = false
+    stop()
     open(null)
     const body = editor.current
     if (!body) return
@@ -284,14 +276,7 @@ export function useAssist({
     try {
       const before = snapshot(),
         version = edit.current
-      const request = context(
-        mail,
-        pending,
-        accounts,
-        directory,
-        instruction,
-        include,
-      )
+      const request = context(mail, pending, accounts, instruction, include)
       request.draft.bodyHtml = clean(before.html)
       request.focusedField = target.field
       const range = target.range
@@ -309,14 +294,39 @@ export function useAssist({
         suffix.setStart(range.endContainer, range.endOffset)
         request.afterSelection = suffix.toString().slice(0, 160)
       }
-      const result = await service.api(
-        'ai/edit?' + new URLSearchParams({ model, effort }),
-        {
-          method: 'POST',
-          body: request,
-          signal: controller.signal,
-        },
-      )
+      const signal = controller.signal
+      function ask(title, detail, action) {
+        signal.throwIfAborted()
+        return new Promise((resolve) => {
+          const cancel = () => resolve(false)
+          signal.addEventListener('abort', cancel, { once: true })
+          prompt({
+            title,
+            detail,
+            action,
+            answer(value) {
+              signal.removeEventListener('abort', cancel)
+              prompt(null)
+              resolve(value)
+            },
+          })
+        })
+      }
+      const result = await research({
+        request,
+        service,
+        model,
+        effort,
+        signal,
+        progress,
+        ask,
+        account:
+          scope === 'off'
+            ? null
+            : scope === 'all'
+              ? ''
+              : accountId(mail.account),
+      })
       if (controller.signal.aborted || finishing.current) return
       setLastRequest({
         usage: result?.usage,
@@ -330,9 +340,34 @@ export function useAssist({
       if (edit.current !== version)
         throw Error('Draft changed. Reopen AI Assist to try again.')
       const { bodyHtml, insertHtml, ...values } = validate(
-        result?.edit ?? result,
+        result.edit,
         request,
+        result.addresses,
       )
+      const found = new Set([...result.addresses].map(key))
+      const additions = fields.flatMap((field) =>
+        splitAddresses(values[key(field)])
+          .filter(
+            (email) =>
+              found.has(key(email)) &&
+              !request.draft[key(field)].map(key).includes(key(email)),
+          )
+          .map((email) => field + ' · ' + email),
+      )
+      if (additions.length) {
+        progress('Checking recipients…')
+        if (
+          !(await ask(
+            'Add these recipients?',
+            additions.join(', '),
+            'Add recipients',
+          ))
+        )
+          return
+        if (signal.aborted || finishing.current) return
+        if (edit.current !== version)
+          throw Error('Draft changed. Reopen AI Assist to try again.')
+      }
       const next = { ...pending }
       for (const field of fields) if (key(field) in values) next[field] = ''
       let content = bodyHtml ?? before.html
@@ -453,15 +488,59 @@ export function useAssist({
           >
             <Settings />
           </button>
+          <select
+            aria-label="Mail search"
+            disabled={working}
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
+            title="Matching mail and message text may be sent to the selected AI provider"
+          >
+            <option value="current">Search this account</option>
+            {accounts.length > 1 && (
+              <option value="all">Search all accounts</option>
+            )}
+            <option value="off">Mail search off</option>
+          </select>
           <div className="ai-actions">
-            <button type="button" onClick={() => close()}>
-              Cancel
-            </button>
-            <button className="ai-primary" disabled={working || !models}>
-              <Sparkles />
-              {working ? 'Writing…' : 'Apply'} <small>Ctrl ↵</small>
-            </button>
+            {working ? (
+              <button type="button" className="ai-primary" onClick={stop}>
+                Stop
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => close()}>
+                  Cancel
+                </button>
+                <button className="ai-primary" disabled={working || !models}>
+                  <Sparkles />
+                  Apply <small>Ctrl ↵</small>
+                </button>
+              </>
+            )}
           </div>
+          {working && (
+            <div className="ai-progress" role="status">
+              {approval ? (
+                <>
+                  <span>
+                    {approval.title} <bdi>{approval.detail}</bdi>
+                  </span>
+                  <button type="button" onClick={() => approval.answer(false)}>
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-primary"
+                    onClick={() => approval.answer(true)}
+                  >
+                    {approval.action}
+                  </button>
+                </>
+              ) : (
+                status
+              )}
+            </div>
+          )}
           {error && <span role="alert">{error}</span>}
         </form>
       )}

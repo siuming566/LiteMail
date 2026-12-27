@@ -77,6 +77,8 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
             return Results.NoContent();
         });
         app.MapPost("/api/v1/ai/edit", Edit);
+        app.MapPost("/api/v1/ai/web", (AiAssist.WebQuery query, CancellationToken ct) =>
+            AiAssist.Search(query, ct, store));
         app.MapPost("/api/v1/ai/profiles/{id:guid}/test", (Guid id, CancellationToken ct) =>
             Edit(JsonSerializer.SerializeToElement(new { instruction = "Return only the JSON object {\u0022subject\u0022:\u0022Connection test\u0022}." }),
                 ct, Prefix + id, null));

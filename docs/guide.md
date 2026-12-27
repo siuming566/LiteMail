@@ -18,7 +18,11 @@ Use **Settings → AI Assist** or the gear beside the prompt to save model, effo
 
 Install Codex CLI and sign in with `codex login` as the user running the mail service. The service runs `codex exec` on that machine. Set `LITEMAIL_CODEX` to the native executable path if needed. The stock Docker image does not include Codex.
 
-Submitting an instruction sends the draft, including Bcc, available sender addresses, matching contacts and any included quoted conversation to the provider selected in the composer. Review the model picker and the conversation setting before submitting. Cloud APIs and some CLI configurations process that data off-device. Attachments are excluded. AI edits use the regular draft autosave workflow.
+The first request sends your instruction, draft (including Bcc), sender addresses and optional conversation to the selected provider. The provider can request contacts, indexed mail, attachment names and specific message text in follow-up rounds. Cloud providers may process these off-device. Choose **Search this account** (default), **Search all accounts** or **Mail search off** before applying. Turning off **Include conversation** only omits the initial quoted thread. Turn off mail search too to prevent later lookups.
+
+AI Assist shows the current activity. **Stop** cancels pending work and keeps the instruction for editing. Completed requests may still count toward usage. Repeated identical searches stop automatically. Review newly discovered recipients when prompted. Edits use normal draft autosave and never send automatically.
+
+For public web research, review the displayed query for private information before choosing **Search web**. Only that query goes to a separate Codex CLI session, even when a different provider edits the draft. This requires a signed-in Codex CLI with live search on the mail server. Results return to the chosen editing provider. Choose **Decline** to proceed without that search.
 
 The composer footer shows the last request's input plus output tokens. Hover for the cached input and reasoning breakdown. **Settings → AI Assist** shows today's total (mail server time), all-time totals and usage by model. LiteMail stores daily counts per model in its database when Codex reports usage, including clarification responses and edits you undo. Tracking starts with this version and excludes other Codex activity. Token counts do not indicate remaining subscription quota.
 
@@ -152,7 +156,7 @@ If consent is revoked, select the account and choose **Reconnect Microsoft** wit
 
 ### Other AI providers
 
-In **Settings → AI Assist**, open **Manage AI provider profiles** to save named profiles. Choose the profile in the model picker for a draft or save it as your default. **Test saved profile** sends a synthetic prompt. It can consume provider quota. Composer requests can include body text, addresses, Bcc, matching contacts and optional conversation history. Select the intended destination and review the history setting before submitting.
+In **Settings → AI Assist**, open **Manage AI provider profiles** to save named profiles. Choose the profile in the model picker for a draft or save it as your default. **Test saved profile** sends a synthetic prompt. It can consume provider quota. Composer requests can include body text, addresses, Bcc, retrieved contacts, mail excerpts and optional conversation history. Select the intended destination and review the history setting before submitting.
 
 - **OpenAI-compatible API** uses the Chat Completions endpoint. Enter the API base URL through the version segment, such as `https://api.openai.com/v1`, the provider's model ID and a key if required.
 - **Ollama** uses the native chat endpoint. Enter the server origin, such as `http://localhost:11434`, and an installed model tag. Localhost refers to the mail service host or container.

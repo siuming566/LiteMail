@@ -253,3 +253,104 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await expect(senderName).toHaveValue(originalName)
 })
+
+test('AI retrieves progressively, confirms web and recipients, and stops pending work', async ({
+  page,
+}) => {
+  const calls = []
+  const web = []
+  const steps = [
+    { tool: 'contacts', query: 'Chris VW' },
+    { tool: 'mail', query: 'release' },
+    { tool: 'read', query: '1' },
+    { tool: 'web', query: 'public release date' },
+    { cc: ['chris@vw.test'], bodyHtml: 'Please take a look.' },
+    { tool: 'mail', query: 'release' },
+    { tool: 'mail', query: 'Release' },
+  ]
+  const account = {
+    id: 'one',
+    email: 'one@example.test',
+    name: 'One',
+    provider: 'gmail',
+    enabled: true,
+    folders: [],
+    status: 'Ready',
+    unread: 0,
+  }
+  await page.route('**/health', (r) => r.fulfill({ json: { mode: 'service' } }))
+  await page.route('**/api/v1/**', async (r) => {
+    const url = new URL(r.request().url())
+    const path = url.pathname.slice(8)
+    if (path === 'ai/edit') {
+      calls.push(r.request().postDataJSON())
+      if (!steps.length) return r.abort()
+      return r.fulfill({ json: { edit: steps.shift() } })
+    }
+    if (path === 'ai/web') {
+      web.push(r.request().postDataJSON())
+      return r.fulfill({ json: { edit: { summary: 'Today' } } })
+    }
+    if (path === 'messages' && url.searchParams.get('q') === 'release') {
+      expect(url.searchParams.get('account')).toBe('one')
+      return r.fulfill({
+        json: {
+          messages: [
+            { id: 'abc', subject: 'Release', bcc: 'secret@example.test' },
+          ],
+        },
+      })
+    }
+    const data = {
+      'ai/models': [],
+      accounts: [account],
+      contacts: { 'chris@vw.test': 'Chris VW', 'chris@abc.test': 'Chris' },
+      messages: { messages: [] },
+      'messages/abc': { body: 'Private note' },
+      outbox: [],
+    }
+    return r.fulfill({ json: data[path] ?? { revision: 1 } })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('synthetic')
+  await page.getByText('Connect', { exact: true }).click()
+  const opened = page.waitForEvent('popup')
+  await page.getByText('New mail', { exact: true }).first().click()
+  const compose = await opened
+  const editor = compose.locator('.editor')
+  await editor.fill('Original')
+  await editor.press('Control+k')
+  const prompt = compose.getByLabel('AI instruction')
+  await prompt.fill('CC Chris VW and check the release')
+  await prompt.press('Control+Enter')
+  await expect(compose.getByText('public release date')).toBeVisible()
+  expect(web).toEqual([])
+  expect(calls[0].contacts).toBeUndefined()
+  expect(calls[0].research).toBeUndefined()
+  expect(calls[1].research[0].data[0].email).toBe('chris@vw.test')
+  expect(JSON.stringify(calls)).not.toContain('secret@example.test')
+  expect(calls[3].research[2].data.body).toBe('Private note')
+  await compose.getByText('Search web', { exact: true }).click()
+  await compose.getByText('Add recipients', { exact: true }).click()
+  expect(web).toEqual([{ query: 'public release date' }])
+  await expect(editor).toHaveText('Please take a look.')
+  await editor.press('Control+k')
+  await prompt.fill('Try again')
+  await prompt.press('Control+Enter')
+  await expect(compose.getByRole('alert')).toContainText('repeated search')
+  let finish
+  const wait = new Promise((resolve) => {
+    finish = resolve
+  })
+  await page.route('**/ai/edit?*', async (r) => {
+    await wait
+    await r.fulfill({ json: { edit: { bodyHtml: 'Too late' } } })
+  })
+  await prompt.press('Control+Enter')
+  await expect(compose.locator('.ai-progress')).toContainText('Working')
+  await compose.getByText('Stop', { exact: true }).click()
+  finish()
+  await expect(prompt).toBeEditable()
+  await expect(prompt).toHaveValue('Try again')
+  await expect(editor).toHaveText('Please take a look.')
+})

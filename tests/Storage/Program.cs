@@ -17,6 +17,9 @@ using (var store = new Store(root, protector))
         {"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":20,"reasoning_output_tokens":5}}
         """;
     var parsed = AiAssist.ReadEvents(events, store, "terra");
+    Check(!parsed.Searched);
+    Check(AiAssist.ReadEvents("""{"type":"item.completed","item":{"type":"web_search","query":"public"}}""",
+        store, "terra").Searched);
     Check(parsed.Message == "final" && parsed.Tokens == new AiAssist.Usage(100,75,20,5));
     AiAssist.ReadEvents(events, store, "terra");
     AiAssist.ReadEvents(events, store, "luna");
@@ -107,6 +110,7 @@ Console.WriteLine("Account order and removal of unused presets passed");
 db.Save(new Mail { Id = "old", Account = "a", Folder = "Inbox", Uid = 90000,
     Name = "Jane", From = "jane@example.test", To = "past@example.test", Cc = "other@example.test" });
 var contacts = db.Contacts();
+Check(db.Contacts("a").ContainsKey("jane@example.test") && !db.Contacts("other").ContainsKey("jane@example.test"));
 Check(contacts["jane@example.test"] == "Jane" && contacts.ContainsKey("past@example.test") &&
     contacts.ContainsKey("other@example.test"));
 Console.WriteLine("Cached sender and recipient lookup passed");

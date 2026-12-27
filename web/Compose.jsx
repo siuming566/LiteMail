@@ -247,7 +247,7 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
   const assist = useAssist({
     service,
     accounts,
-    directory,
+    accountId,
     mail,
     pending,
     bcc,

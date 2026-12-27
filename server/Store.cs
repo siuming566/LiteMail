@@ -162,16 +162,16 @@ sealed partial class Store(string root, IDataProtector protector) : IDisposable
             """, account, folder, validity, JsonSerializer.Serialize(uids)));
     }
 
-    public Dictionary<string, string> Contacts()
+    public Dictionary<string, string> Contacts(string? account = null)
     {
         // Limit the query to header fields, independent of the current folder and page.
         var rows = Query("""
             SELECT json_extract(summary,'$.from'),sender,json_extract(summary,'$.to'),
                    json_extract(summary,'$.cc'),json_extract(summary,'$.replyTo')
             FROM messages JOIN accounts ON accounts.id=messages.account
-            WHERE accounts.enabled AND folder NOT IN ('Trash','Bulk','Spam','Junk')
+            WHERE accounts.enabled AND (@0='' OR messages.account=@0) AND folder NOT IN ('Trash','Bulk','Spam','Junk')
             ORDER BY stamp DESC
-            """, r => Enumerable.Range(0,5).Select(i => r.IsDBNull(i) ? "" : r.GetString(i)).ToArray());
+            """, r => Enumerable.Range(0,5).Select(i => r.IsDBNull(i) ? "" : r.GetString(i)).ToArray(), account ?? "");
         var contacts = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows)
         {

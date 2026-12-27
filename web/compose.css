@@ -413,14 +413,25 @@
   justify-content: flex-end;
   margin-left: auto;
 }
-.ai-actions .ai-primary {
+.ai-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.ai-progress span {
+  flex: 1 1 260px;
+}
+.assist .ai-primary {
   background: #1768b4;
   color: white;
   padding: 7px 12px;
   gap: 8px;
   border-radius: 4px;
 }
-.ai-actions .ai-primary:hover {
+.assist .ai-primary:hover {
   background: #135595;
 }
 .ai-settings h2 {
