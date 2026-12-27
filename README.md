@@ -20,13 +20,31 @@ The message editor also includes tools for shortening a draft, adjusting its ton
 
 ## Mail automation
 
-Open **Favourites → AI Activities → Automation**. Choose mailboxes and a model for each rule set, then describe what you want in your own words.
+You can give LiteMail different instructions for each mailbox. For example, you might want a weekday invoice summary for work and a separate rule that files travel receipts in your personal account.
 
-> Move promotional emails to Promotions. Create the folder if necessary. Keep receipts in my Inbox. Every weekday at 9 am, summarize unread invoices. Before sending, warn me if I forgot to include a currency in a quote.
+> The redesigned Automation editor shown below is available in the current source build. The Windows v0.3.0 download includes the earlier Rules editor.
 
-**Save** asks the model to group your instructions by event. Review the timing, actions and folders, then choose **Confirm** or **Edit again**. Each rule set has its own on/off switch.
+### Describe what you want
 
-![Automation with mailbox selection, instructions and a model picker](docs/screenshots/ai-rules.png)
+In mail service mode, open **Favourites → AI Activities**, select **Automation** in the toolbar, then choose **New rule set**. Select one or more mailboxes and a model. You can combine several instructions in the same text box.
+
+> Move promotional emails to Promotions. Create the folder if necessary. Keep receipts in my Inbox.
+>
+> Every weekday at 9 am, summarize unread invoices.
+>
+> Before sending, warn me if I forgot to include a currency in a quote.
+
+![Automation editor with three independent rule sets, two mailbox choices, and a model and effort selector](docs/screenshots/ai-rules.png)
+
+### Review before you confirm
+
+Choose **Save** to see how the model understood your instructions. LiteMail groups them by when they run and lists the actions and folders each one can use. Check the schedule, time zone, and selected model, then choose **Confirm** to save the rule set or **Edit again** to revise it.
+
+![Review automation showing a folder action on arrival, a weekday briefing at 9 am, and a warning before sending](docs/screenshots/ai-review.png)
+
+Each rule set has its own switch. You can pause or resume a saved set immediately, even while editing it. **Save** and **Cancel** become available when you change the name, mailboxes, instructions, model, or reasoning effort.
+
+When an event occurs, the selected model decides which approved actions to take. A before-send check can warn you about a draft, and you decide whether to send it. The mail service must be running to process new messages and schedules.
 
 ### Briefings and activity reports
 
