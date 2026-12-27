@@ -38,8 +38,15 @@ static class AiMailTools
     {
         if (!string.IsNullOrWhiteSpace(m.Body)) return m.Body;
         if (string.IsNullOrWhiteSpace(m.Html)) return "";
-        var text = Regex.Replace(m.Html, @"<(script|style|noscript)[^>]*>.*?</\1>", " ",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);
+        return HtmlText(m.Html);
+    }
+
+    internal static string HtmlText(string text)
+    {
+        // Match each closing tag explicitly. NonBacktracking does not support backreferences.
+        foreach (var tag in new[] { "script", "style", "noscript", "svg" })
+            text = Regex.Replace(text, $@"<{tag}\b[^>]*>.*?</{tag}\s*>", " ",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
         text = Regex.Replace(text, @"<br\s*/?>|</p>|</div>|</tr>|</li>", "\n",
             RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
         text = Regex.Replace(text, @"<[^>]+>", " ", RegexOptions.NonBacktracking);

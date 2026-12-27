@@ -10,6 +10,10 @@ var timer = Stopwatch.StartNew();
 using (var store = new Store(root, protector))
 {
     store.Initialize();
+    const string markup = "<STYLE>hidden</STYLE><p>Dates &amp; venues</p><script>ignore()</script><svg>icon</svg><noscript>hidden</noscript>Thursday";
+    Check(AiWebTools.StripHtml(markup) == "Dates & venues Thursday");
+    Check(AiMailTools.CleanBody(new Mail { Html = markup }).Replace("\n ", "\n") == "Dates & venues\nThursday");
+    Console.WriteLine("AI web and HTML-only mail extraction passed");
     {
         var chats = new AiConversations(store, root);
         var saved = chats.CreateOrGet(null, null, true, "Saved");

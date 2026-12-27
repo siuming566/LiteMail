@@ -190,13 +190,9 @@ static class AiWebTools
         return new { error = "Too many redirects." };
     }
 
-    static string StripHtml(string html)
+    internal static string StripHtml(string html)
     {
-        var cleaned = Regex.Replace(html, @"<(script|style|noscript|svg)[^>]*>.*?</\1>", " ",
-            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);
-        cleaned = Regex.Replace(cleaned, @"<[^>]+>", " ", RegexOptions.NonBacktracking);
-        cleaned = WebUtility.HtmlDecode(cleaned);
-        cleaned = Regex.Replace(cleaned, @"\s+", " ", RegexOptions.NonBacktracking).Trim();
+        var cleaned = Regex.Replace(AiMailTools.HtmlText(html), @"\s+", " ", RegexOptions.NonBacktracking).Trim();
         return cleaned.Length > 24000 ? cleaned[..24000] + "…" : cleaned;
     }
 }
