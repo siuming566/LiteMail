@@ -14,11 +14,11 @@ Failed and uncertain messages retain their contents until dismissed or resolved.
 
 In service mode, use **Ctrl+K** in the composer. Enter inserts a new line and **Ctrl+Enter** applies the instruction. Escape cancels. Ctrl+Z reverses a completed AI edit across all six fields and Ctrl+Y reapplies it. Check recipients and content before sending.
 
-Use **Settings → AI Assist** or the gear beside the prompt to save model, effort and conversation defaults locally. The composer dropdowns override them for the open draft. The expand button switches between five and twelve lines and remembers your choice. Models and effort levels come from the service user's Codex cache. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
+Use **Settings → AI Assist** or the gear beside the prompt to save model, effort and conversation defaults locally. The composer dropdowns override them for the open draft. The expand button switches between five and twelve lines and remembers your choice. Codex models and effort levels come from the service user's Codex cache. [Other AI profiles](#other-ai-providers) also appear in the model picker. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
 
 Install Codex CLI and sign in with `codex login` as the user running the mail service. The service runs `codex exec` on that machine. Set `LITEMAIL_CODEX` to the native executable path if needed. The stock Docker image does not include Codex.
 
-Submitting sends the draft (including Bcc), available sender addresses, matching contacts and optionally the quoted conversation to Codex. The CLI can use cloud inference. Attachments are excluded. AI edits use the regular draft autosave workflow.
+Submitting an instruction sends the draft, including Bcc, available sender addresses, matching contacts and any included quoted conversation to the provider selected in the composer. Review the model picker and the conversation setting before submitting. Cloud APIs and some CLI configurations process that data off-device. Attachments are excluded. AI edits use the regular draft autosave workflow.
 
 The composer footer shows the last request's input plus output tokens. Hover for the cached input and reasoning breakdown. **Settings → AI Assist** shows today's total (mail server time), all-time totals and usage by model. LiteMail stores daily counts per model in its database when Codex reports usage, including clarification responses and edits you undo. Tracking starts with this version and excludes other Codex activity. Token counts do not indicate remaining subscription quota.
 

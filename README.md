@@ -14,6 +14,8 @@ Extract the ZIP and run `.\bin\LiteMail.exe --demo` in PowerShell to try fiction
 
 Select either screenshot to view it at full size.
 
+See the [v0.2.0 release notes](docs/release-v0.2.0.md) for changes in this source tree.
+
 ## Try it without an account
 
 From the repository root with Node.js 24 installed, run the following in PowerShell.
@@ -33,7 +35,7 @@ Open [the demo](http://127.0.0.1:5173/?demo). Pick one of five fictional account
 | [Standalone](docs/guide.md#standalone) or [Docker](docs/guide.md#docker) | Browser UI with a private data directory and access key |
 | [Provider setup](docs/guide.md#mail-service-preview) | Gmail, Google Workspace, Yahoo, custom IMAP/SMTP and [Microsoft 365 or Outlook.com](docs/guide.md#microsoft-365-and-outlookcom) on Windows. Provider policies may limit sign-in. |
 
-Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts and quoted mail to Codex when you submit an instruction. Use a test mailbox while evaluating the alpha.
+Keep the service on loopback. Cached messages are stored unencrypted. Search terms can reach enabled providers. [AI Assist](docs/guide.md#ai-assist) can send draft content, Bcc, addresses, contacts and quoted mail to the AI provider selected in the composer when you submit an instruction. Depending on the provider, this data may leave your device. Review the destination and conversation-history setting before submitting.
 
 ## Development
 
