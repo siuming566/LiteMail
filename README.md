@@ -34,7 +34,7 @@ In mail service mode, open **Favourites → AI Activities**, select **Automation
 >
 > Before sending, warn me if I forgot to include a currency in a quote.
 
-![Automation editor with three independent rule sets, two mailbox choices, and a model and effort selector](docs/screenshots/ai-rules.png)
+![Automation editor with three independent rule sets, two mailbox choices, and a model and effort selector](docs/screenshots/automation-editor.png)
 
 ### Review before you confirm
 
