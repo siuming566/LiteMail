@@ -45,14 +45,16 @@ export async function research({
   const addresses = new Set()
   let directory, usage
   let activity = 'Working on your draft…'
-  if (account == null) request = { ...request, mailSearch: 'disabled' }
+  const availableTools =
+    account == null ? ['web'] : ['contacts', 'mail', 'read', 'web']
+  request = { ...request, availableTools }
   function count(tokens) {
     if (!tokens) return
     usage ??= { input: 0, cached: 0, output: 0, reasoning: 0 }
     for (const key of Object.keys(usage)) usage[key] += tokens[key] || 0
   }
   async function lookup(tool, query, offset) {
-    if (tool !== 'web' && account == null)
+    if (!availableTools.includes(tool))
       return 'Mail and contact search disabled'
     if (tool === 'contacts') {
       progress('Finding contacts · ' + query)
@@ -145,7 +147,17 @@ export async function research({
     )
     signal.throwIfAborted()
     count(result?.usage)
-    const edit = result?.edit ?? result
+    let edit = result?.edit ?? result
+    // Recover a premature clarification on a simple addressing request.
+    // LiteMail supplies candidates, the model still proposes the edit.
+    if (edit?.error && !history.length && availableTools.includes('contacts')) {
+      const name = request.instruction
+        .match(
+          /^(?:please\s+)?(?:cc|bcc)\s+(?:to\s+)?([\p{L}\p{N} .'-]{1,80}?)(?:\s+too)?[.!]?$/iu,
+        )?.[1]
+        ?.trim()
+      if (name) edit = { tool: 'contacts', query: name }
+    }
     if (!edit?.tool) return { edit, usage, addresses }
     const { tool } = edit
     const query =

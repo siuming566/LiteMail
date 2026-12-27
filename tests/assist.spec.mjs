@@ -267,6 +267,9 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
     { cc: ['chris@vw.test'], bodyHtml: 'Please take a look.' },
     { tool: 'mail', query: 'release' },
     { tool: 'mail', query: 'Release' },
+    { error: 'I cannot search contacts in this session.' },
+    { cc: ['chris@vw.test', 'hei@vw.test'] },
+    { error: 'Which address?' },
   ]
   const account = {
     id: 'one',
@@ -304,7 +307,11 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
     const data = {
       'ai/models': [],
       accounts: [account],
-      contacts: { 'chris@vw.test': 'Chris VW', 'chris@abc.test': 'Chris' },
+      contacts: {
+        'chris@vw.test': 'Chris VW',
+        'chris@abc.test': 'Chris',
+        'hei@vw.test': 'Hei VW',
+      },
       messages: { messages: [] },
       'messages/abc': { body: 'Private note' },
       outbox: [],
@@ -326,6 +333,7 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
   await expect(compose.getByText('public release date')).toBeVisible()
   expect(web).toEqual([])
   expect(calls[0].contacts).toBeUndefined()
+  expect(calls[0].availableTools).toEqual(['contacts', 'mail', 'read', 'web'])
   expect(calls[0].research).toBeUndefined()
   expect(calls[1].research[0].data[0].email).toBe('chris@vw.test')
   expect(JSON.stringify(calls)).not.toContain('secret@example.test')
@@ -338,6 +346,21 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
   await prompt.fill('Try again')
   await prompt.press('Control+Enter')
   await expect(compose.getByRole('alert')).toContainText('repeated search')
+  await prompt.fill('cc hei vw too')
+  await prompt.press('Control+Enter')
+  await expect(
+    compose.getByText('Add recipients', { exact: true }),
+  ).toBeVisible()
+  expect(calls.at(-1).research[0]).toMatchObject({
+    tool: 'contacts',
+    query: 'hei vw',
+  })
+  await compose.getByText('Decline', { exact: true }).click()
+  await compose.getByLabel('Mail search', { exact: true }).selectOption('off')
+  await prompt.press('Control+Enter')
+  await expect(compose.getByRole('alert')).toContainText('Which address?')
+  expect(calls.at(-1).availableTools).toEqual(['web'])
+  await prompt.fill('Try again')
   let finish
   const wait = new Promise((resolve) => {
     finish = resolve
