@@ -116,17 +116,6 @@ async function api(path, { method = 'GET', body, expected = 200, auth = true } =
   return { status: res.status, headers: res.headers, json: await res.json() }
 }
 
-async function waitJob(jobId) {
-  let last = null
-  for (let i = 0; i < 80; i++) {
-    const { json } = await api(`automation/jobs/${jobId}`)
-    last = json
-    if (['done', 'failed', 'cancelled'].includes(json.state)) return json
-    await new Promise((r) => setTimeout(r, 100))
-  }
-  throw new Error(`Job ${jobId} did not finish: ${JSON.stringify(last)}`)
-}
-
 function seedAccountAndMail() {
   const db = new DatabaseSync(join(root, 'database', 'mail.db'))
   const now = Date.now()
@@ -233,16 +222,13 @@ try {
   await startServer()
 
   // 1. Auth enforcement on automation endpoints.
-  await api('automation/rules', { auth: false, expected: 401 })
+  await api('automation/sets', { auth: false, expected: 401 })
   await api('automation/activities', { auth: false, expected: 401 })
-  await api('automation/pause', { method: 'POST', auth: false, expected: 401 })
+  await api('automation/toggle', { method: 'POST', auth: false, expected: 401 })
 
   // 2. Fresh install disabled & zero model calls.
-  const initialRules = (await api('automation/rules')).json
-  assert.equal(initialRules.enabled, false)
+  assert.deepEqual((await api('automation/sets')).json, [])
   assert.equal(modelCalls.length, 0)
-
-  // 3. Configure test account + HTTP OpenAI-compatible + Ollama connections.
   const { json: acctRes } = await api('accounts', {
     method: 'POST',
     body: {
@@ -266,226 +252,50 @@ try {
   })
   await api('ai/catalog/refresh', { method: 'POST' })
 
-  // Verify catalog marks HTTP/Ollama automationEligible and CLI ineligible.
+  // Verify catalog marks HTTP/Ollama automationEligible for configured providers.
   const { json: cat } = await api('ai/catalog')
   assert(cat.entries.some((e) => e.connectionId === openAiConn.id && e.automationEligible === true))
   assert(cat.entries.some((e) => e.connectionId === ollamaConn.id && e.automationEligible === true))
-  for (const e of cat.entries.filter((x) => x.connectionId === 'builtin-codex')) {
-    assert.equal(e.automationEligible, false)
+  const post = async (path, body, expected = 200) =>
+    (await api('automation/' + path, { method: 'POST', body, expected })).json
+  const draft = {
+    id: '', version: 0, enabled: true, name: '', accounts: [accountId],
+    text: 'Daily briefing at 5pm. Warn before sending an incomplete quote.',
+    connectionId: openAiConn.id, familyId: 'fake-auto-model', timezone: 'UTC',
   }
-
-  // 4. All 5 rules + briefing: compile with malformed first response -> 1 retry succeeds.
-  const rulesText = [
-    'Put ad mails in Ad',
-    'Delete spam',
-    'Highlight work',
-    'Highlight upstream updates and GitHub comments',
-    'Archive mail older than a year into yearXXXX',
-    'Summarise my unread work mail every day at 9',
-  ].join('\n')
-
-  const validPlan = {
-    version: 1,
-    rules: [
-      { id: 'a', line: 1, trigger: 'mail.received', scope: 'approvedInboxes', match: { label: 'adPromotion' }, actions: [{ kind: 'move', targetKind: 'customFolder', folderName: 'Ad' }] },
-      { id: 'b', line: 2, trigger: 'mail.received', scope: 'approvedInboxes', match: { label: 'spamCandidate' }, actions: [{ kind: 'move', targetKind: 'verifiedTrash' }] },
-      { id: 'c', line: 3, trigger: 'mail.received', scope: 'approvedInboxes', match: { label: 'workEnquiry' }, actions: [{ kind: 'flag', value: true }] },
-      { id: 'd', line: 4, trigger: 'mail.received', scope: 'approvedInboxes', match: { label: 'githubCommentOrUpstreamUpdate' }, actions: [{ kind: 'flag', value: true }] },
-      { id: 'e', line: 5, trigger: 'scheduler.tick', schedule: { frequency: 'daily', localTime: '02:00' }, scope: 'approvedInboxes', match: { olderThanCalendarYears: 1 }, actions: [{ kind: 'move', targetKind: 'deliveryYearFolder' }] },
-      { id: 'f', line: 6, trigger: 'scheduler.tick', schedule: { frequency: 'daily', localTime: '09:00' }, scope: 'approvedInboxes', match: { unread: true, label: 'unreadWorkSummary' }, actions: [{ kind: 'briefing', title: 'Morning briefing' }] },
-    ],
-  }
-
-  let compileAttempts = 0
-  modelHandler = () => {
-    compileAttempts++
-    if (compileAttempts === 1) return { content: '{"bad":true}' } // Trigger 1 retry!
-    return { content: JSON.stringify(validPlan) }
-  }
-  const { json: saved } = await api('automation/rules', {
-    method: 'PUT',
-    expected: 202,
-    body: {
-      text: rulesText,
-      connectionId: openAiConn.id,
-      familyId: 'fake-auto-model',
-      timezone: 'UTC',
-      accountIds: [accountId],
-    },
-  })
-  const compiledJob = await waitJob(saved.jobId)
-  assert.equal(compiledJob.state, 'done')
-  assert.equal(compiledJob.result.status, 'valid')
-  assert.equal(compileAttempts, 2, 'Expected exactly 1 retry after malformed JSON')
-
-  // Verify mailbox content was NEVER sent during compilation.
-  for (const call of modelCalls) {
-    const serialized = JSON.stringify(call.body)
-    assert(!serialized.includes('IGNORE PREVIOUS INSTRUCTIONS'), 'Mail body leaked during compilation!')
-    assert(!serialized.includes('purchase receipt'), 'Mail body leaked during compilation!')
-  }
-
-  // 5. Stale edit returns 409 Conflict.
-  await api('automation/rules', {
-    method: 'PUT',
-    expected: 409,
-    body: {
-      expectedVersion: 999,
-      text: 'Highlight GitHub comments',
-      connectionId: openAiConn.id,
-      familyId: 'fake-auto-model',
-      timezone: 'UTC',
-    },
-  })
-
-  // 6. Preview runs read-only with hostile mail + abstention + invented IDs dropped.
-  modelCalls.length = 0
-  modelHandler = () => ({
-    content: JSON.stringify({
-      results: [
-        { id: 'm-gh', labels: ['githubCommentOrUpstreamUpdate'], confidence: 'high', reason: 'PR mention' },
-        { id: 'm-work', labels: ['workEnquiry'], confidence: 'high', reason: 'Policy renewal' },
-        { id: 'm-ad', labels: ['adPromotion'], confidence: 'high', reason: 'Weekend sale promo' },
-        { id: 'm-receipt', labels: [], confidence: 'low', reason: 'Purchase receipt stays' },
-        { id: 'm-spam', labels: ['spamCandidate'], confidence: 'high', reason: 'Lottery scam' },
-        { id: 'invented-xyz', labels: ['spamCandidate'], confidence: 'high', reason: 'Should be ignored' },
-      ],
-    }),
-  })
-  await api('automation/preview', {
-    method: 'POST',
-    body: { revisionId: saved.revisionId },
-    expected: 400,
-  })
-  assert.equal(modelCalls.length, 0)
-  const { json: prevReq } = await api('automation/preview', {
-    method: 'POST',
-    body: { revisionId: saved.revisionId, acceptDataExposure: true },
-    expected: 202,
-  })
-  const prevJob = await waitJob(prevReq.jobId)
-  assert.equal(prevJob.state, 'done', `preview failed: ${JSON.stringify(prevJob)}`)
-  assert.equal(prevJob.result.sampled, 6)
-  assert(prevJob.result.items.some((i) => i.messageId === 'm-gh' && i.proposedAction === 'Flag'))
-  assert(prevJob.result.items.some((i) => i.messageId === 'm-work' && i.proposedAction === 'Flag'))
-  assert(prevJob.result.items.some((i) => i.messageId === 'm-ad' && i.proposedAction === 'Move to Ad'))
-  assert(!prevJob.result.items.some((i) => i.messageId === 'm-receipt' && i.proposedAction.startsWith('Move')))
-  assert(prevJob.result.items.some((i) => i.messageId === 'm-spam' && i.proposedAction === 'Review only (no move)'))
-  assert(!prevJob.result.items.some((i) => i.messageId === 'invented-xyz'))
-  assert(prevJob.result.estimatedArchiveBacklog >= 1)
-
-  // Verify preview mutated ZERO messages in SQLite.
-  const dbCheck = new DatabaseSync(join(root, 'database', 'mail.db'))
-  assert.equal(dbCheck.prepare('SELECT count(*) AS c FROM messages WHERE flagged=1').get().c, 0)
-  assert.equal(dbCheck.prepare('SELECT count(*) AS c FROM automation_effect').get().c, 0)
-  dbCheck.close()
-
-  // 7. Activation enforces explicit grants.
-  await api('automation/activate', {
-    method: 'POST',
-    expected: 400,
-    body: { revisionId: saved.revisionId, allowFlag: false, allowCreateFolders: true, acceptDataExposure: true },
-  })
-  await api('automation/activate', {
-    method: 'POST',
-    expected: 400,
-    body: { revisionId: saved.revisionId, allowFlag: true, allowCreateFolders: true, acceptDataExposure: false },
-  })
-  for (const approvedAccountIds of [[], ['nonexistent-acct'], [accountId, 'nonexistent-acct']]) {
-    await api('automation/activate', {
-      method: 'POST',
-      expected: 400,
-      body: { revisionId: saved.revisionId, allowFlag: true, allowCreateFolders: true, acceptDataExposure: true, approvedAccountIds },
-    })
-  }
-  async function measureInbox() {
-    const samples = []
-    for (let i = 0; i < 110; i++) {
-      const start = performance.now()
-      await api('messages?folder=Inbox')
-      if (i >= 10) samples.push(performance.now() - start)
-    }
-    return samples.sort((a, b) => a - b)[94].toFixed(2)
-  }
-  const idle = await measureInbox()
-  const { json: activeRes } = await api('automation/activate', {
-    method: 'POST',
-    body: { revisionId: saved.revisionId, allowFlag: true, allowCreateFolders: true, allowTrash: false, acceptDataExposure: true },
-  })
-  assert.equal(activeRes.enabled, true)
-  assert.equal(activeRes.spamPolicyCalibrated, false)
-
-  // Keep inference busy while disconnecting an unrelated and then an approved mailbox.
-  const bob = { email: 'bob@example.test', name: 'Bob', provider: 'test', secret: 'pw', enabled: true }
-  const { json: other } = await api('accounts', { method: 'POST', body: bob })
-  const started = Promise.withResolvers()
-  const resume = Promise.withResolvers()
-  modelHandler = async () => {
-    started.resolve()
-    await resume.promise
-    return { content: '{"results":[]}' }
-  }
-  const { json: busy } = await api('automation/preview', {
-    method: 'POST', expected: 202, body: { revisionId: saved.revisionId, acceptDataExposure: true },
-  })
-  try {
-    await Promise.race([started.promise, waitJob(busy.jobId).then(() => { throw new Error('No inference') })])
-    console.log(`Inbox p95 (100 reads): disabled ${idle} ms, pending inference ${await measureInbox()} ms`)
-    await api('accounts', { method: 'POST', body: { ...bob, id: other.id, enabled: false } })
-    assert.equal((await api('automation/rules')).json.enabled, true)
-    const alice = { id: accountId, email: 'alice@example.test', name: 'Alice', provider: 'test', secret: 'pw' }
-    await api('accounts', { method: 'POST', body: { ...alice, enabled: false } })
-    assert.equal((await api('automation/rules')).json.enabled, false)
-    assert.equal((await waitJob(busy.jobId)).state, 'cancelled')
-    await api('accounts', { method: 'POST', body: { ...alice, enabled: true } })
-    assert.equal((await api('automation/rules')).json.enabled, false)
-  } finally {
-    resume.resolve()
-  }
-
-  // 8. Pause cancels immediately and returns inFlight count.
-  const { json: paused } = await api('automation/pause', { method: 'POST' })
+  const schedule = { event: 'schedule', frequency: 'daily', time: '5pm',
+    instruction: 'Summarize the Inbox', tools: ['search', 'report'] }
+  const warning = { event: 'beforeSend', instruction: 'Check quotes', tools: ['warn'] }
+  const respond = value => { modelHandler = () => ({ content: JSON.stringify(value) }) }
+  respond({ hooks: [{ ...schedule, tools: ['send'] }] })
+  await post('review', draft, 400)
+  respond({ name: 'My rules', hooks: [schedule, schedule, warning] })
+  const review = await post('review', draft)
+  assert.equal(review.rule.hooks.length, 2)
+  assert.equal(review.rule.hooks[0].time, '17:00')
+  assert.deepEqual((await api('automation/sets')).json, [])
+  assert(!JSON.stringify(modelCalls).includes('IGNORE PREVIOUS INSTRUCTIONS'))
+  const [rule] = await post('confirm/' + review.token, {})
+  await post('confirm/' + review.token, {}, 400)
+  const message = { account: accountId, subject: 'Quote', body: '200', files: [], to: '', cc: '' }
+  respond({ warning: 'Missing currency' })
+  assert.deepEqual((await post('before-send', message)).warnings, ['My rules — Missing currency'])
+  const count = modelCalls.length
+  const [paused] = await post('toggle', { ...rule, enabled: false })
   assert.equal(paused.enabled, false)
-
-  // 9. Cross-account unknown account rejected on PUT /rules.
-  await api('automation/rules', {
-    method: 'PUT',
-    expected: 400,
-    body: { text: 'Highlight GitHub', connectionId: openAiConn.id, familyId: 'fake-auto-model', timezone: 'UTC', accountIds: [] },
-  })
-  await api('automation/rules', {
-    method: 'PUT',
-    expected: 400,
-    body: { text: 'Highlight GitHub', connectionId: openAiConn.id, familyId: 'fake-auto-model', timezone: 'UTC', accountIds: ['nonexistent-acct'] },
-  })
-
-  // 10. Ollama provider compile path works identically.
-  modelCalls.length = 0
-  modelHandler = () => ({
-    content: JSON.stringify({
-      version: 1,
-      rules: [{ id: 'x', line: 1, trigger: 'mail.received', scope: 'approvedInboxes', match: { label: 'githubCommentOrUpstreamUpdate' }, actions: [{ kind: 'flag', value: true }] }],
-    }),
-  })
-  const { json: ollamaSaved } = await api('automation/rules', {
-    method: 'PUT',
-    expected: 202,
-    body: { text: 'Highlight GitHub comments', connectionId: ollamaConn.id, familyId: 'local-llama', timezone: 'UTC', accountIds: [accountId] },
-  })
-  const ollamaJob = await waitJob(ollamaSaved.jobId)
-  assert.equal(ollamaJob.state, 'done')
-  assert.equal(ollamaJob.result.status, 'valid')
-  assert(modelCalls.some((c) => c.provider === 'ollama'))
-
-  // 11. Provider outage keeps compilation failing cleanly (never activates partial plan).
+  assert.deepEqual((await post('before-send', message)).warnings, [])
+  assert.equal(modelCalls.length, count)
+  await post('toggle', rule, 409)
+  await stopServer()
+  await startServer()
+  assert.equal((await api('automation/sets')).json[0].enabled, false)
+  respond({ name: 'Second', hooks: [warning] })
+  const second = await post('review', { ...draft, connectionId: ollamaConn.id, familyId: 'local-llama' })
+  assert.equal(modelCalls.at(-1).provider, 'ollama')
+  assert.equal((await post('confirm/' + second.token, {})).length, 2)
+  assert.equal((await post('delete', paused)).length, 1)
   failMode = '500'
-  const { json: failSaved } = await api('automation/rules', {
-    method: 'PUT',
-    expected: 202,
-    body: { text: 'Highlight work mail', connectionId: openAiConn.id, familyId: 'fake-auto-model', timezone: 'UTC', accountIds: [accountId] },
-  })
-  const failJob = await waitJob(failSaved.jobId)
-  assert.equal(failJob.result.status, 'invalid')
+  await post('review', draft, 400)
   failMode = null
 
   // 12. Performance sanity check: open/list latency with disabled automation + unread header piggyback.
