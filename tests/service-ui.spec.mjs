@@ -421,17 +421,56 @@ test('cached search appears before remote matches, including subsequent batches'
   await expect(page.locator('.row')).toHaveCount(3)
 })
 
-test('image attachments appear inline with attachment controls', async ({ page }) => {
-  const account = { id: 'a', email: 'a@example.test', name: 'A', provider: 'gmail', enabled: true, folders: [], unread: 0 }
-  const message = { id: 'image', account: 'a', folder: 'Inbox', name: 'Sender', from: 'sender@example.test', to: account.email, subject: 'Image attachment', date: Date.now(), unread: false, revision: 0, files: [{ name: 'poster.png', type: 'image/png', size: 68 }, { name: 'notes.txt', type: 'text/plain', size: 4 }], body: 'Hello', html: null }
-  await page.route('**/health', (route) => route.fulfill({ json: { mode: 'service' } }))
+test('image attachments appear inline with attachment controls', async ({
+  page,
+}) => {
+  const account = {
+    id: 'a',
+    email: 'a@example.test',
+    name: 'A',
+    provider: 'gmail',
+    enabled: true,
+    folders: [],
+    unread: 0,
+  }
+  const message = {
+    id: 'image',
+    account: 'a',
+    folder: 'Inbox',
+    name: 'Sender',
+    from: 'sender@example.test',
+    to: account.email,
+    subject: 'Image attachment',
+    date: Date.now(),
+    unread: false,
+    revision: 0,
+    files: [
+      { name: 'poster.png', type: 'image/png', size: 68 },
+      { name: 'notes.txt', type: 'text/plain', size: 4 },
+    ],
+    body: 'Hello',
+    html: null,
+  }
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
   await page.route('**/api/v1/**', (route) => {
-    const path = new URL(route.request().url()).pathname.slice('/api/v1/'.length)
+    const path = new URL(route.request().url()).pathname.slice(
+      '/api/v1/'.length,
+    )
     if (path === 'accounts') return route.fulfill({ json: [account] })
     if (path === 'outbox') return route.fulfill({ json: [] })
-    if (path === 'messages') return route.fulfill({ json: { messages: [message], more: false } })
+    if (path === 'messages')
+      return route.fulfill({ json: { messages: [message], more: false } })
     if (path === 'messages/image') return route.fulfill({ json: message })
-    if (path === 'messages/image/parts/0') return route.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=', 'base64') })
+    if (path === 'messages/image/parts/0')
+      return route.fulfill({
+        contentType: 'image/png',
+        body: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=',
+          'base64',
+        ),
+      })
     return route.fulfill({ status: 404 })
   })
   await page.goto('/?service')
@@ -439,7 +478,9 @@ test('image attachments appear inline with attachment controls', async ({ page }
   await page.getByText('Connect', { exact: true }).click()
   const preview = page.locator('img.inline-attachment')
   await expect(preview).toHaveAttribute('alt', 'poster.png')
-  await expect.poll(() => preview.evaluate((img) => img.complete && img.naturalWidth)).toBe(1)
+  await expect
+    .poll(() => preview.evaluate((img) => img.complete && img.naturalWidth))
+    .toBe(1)
   await expect(page.getByTitle('Open poster.png')).toBeVisible()
   await expect(page.getByTitle('Save As · poster.png')).toBeVisible()
   await expect(page.locator('img.inline-attachment')).toHaveCount(1)
@@ -524,4 +565,67 @@ test('Microsoft sign-in hides passwords and keeps failed setup retryable', async
     secret: '',
   })
   expect(body.servers).toBeUndefined()
+})
+
+test('first run connects an account and saves a second sender identity', async ({
+  page,
+}) => {
+  let account
+  let identities
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    const method = route.request().method()
+    if (path.endsWith('/accounts') && method === 'POST') {
+      account = {
+        ...route.request().postDataJSON(),
+        id: 'studio',
+        configured: true,
+        unread: 0,
+        folders: [],
+      }
+      return route.fulfill({ json: { id: account.id } })
+    }
+    if (path.endsWith('/identities') && method === 'PUT') {
+      identities = route.request().postDataJSON()
+      return route.fulfill({ json: identities })
+    }
+    return route.fulfill({
+      json: path.endsWith('/messages')
+        ? { messages: [] }
+        : path.endsWith('/accounts') && account
+          ? [{ ...account, identities }]
+          : [],
+    })
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings.getByText('Connect your mailbox')).toBeVisible()
+  await settings.getByLabel('Provider').selectOption('yahoo')
+  await settings.getByLabel('Email', { exact: true }).fill('alex@example.test')
+  await settings.getByLabel('Sender name').fill('Alex')
+  await settings.getByLabel('App password').fill('fixture')
+  await settings.getByRole('button', { name: 'Save account' }).click()
+  await settings.getByRole('button', { name: 'Add identity' }).click()
+  await settings.getByLabel('Display name').fill('Studio')
+  await settings.getByLabel('Email address').fill('studio@example.test')
+  await settings.getByRole('textbox', { name: 'Signature' }).fill('Studio team')
+  await settings.getByRole('button', { name: 'Make default' }).click()
+  await settings.getByRole('button', { name: 'Continue' }).click()
+  await expect(settings.getByText('Setup complete')).toBeVisible()
+  expect(identities).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        email: 'studio@example.test',
+        signature: 'Studio team',
+        default: true,
+      }),
+    ]),
+  )
+  await settings.getByRole('button', { name: 'Open inbox' }).click()
+  await expect(settings).toBeHidden()
 })

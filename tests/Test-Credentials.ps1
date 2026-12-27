@@ -41,12 +41,24 @@ foreach ($pass in 1..2) {
                 throw 'Missing Microsoft client ID was not explained'
             }
             $fixture.id = (Invoke-RestMethod @post -Body ($fixture | ConvertTo-Json -Depth 6)).id
+            $identities = @(
+                @{ id='primary'; name='Synthetic'; email=$fixture.email; default=$false }
+                @{ id=[guid]::NewGuid().ToString(); name='Alias'; email='alias@example.test'; replyTo='reply@example.test'; default=$true }
+            )
+            $identityUrl = "$url/$($fixture.id)/identities"
+            $invalid = @($identities[1])
+            $response = Invoke-WebRequest $identityUrl -Method Put -Headers $headers -ContentType 'application/json' -Body (ConvertTo-Json -InputObject $invalid) -SkipHttpErrorCheck
+            if ($response.StatusCode -ne 400) { throw 'Invalid identity list accepted' }
+            $null = Invoke-RestMethod $identityUrl -Method Put -Headers $headers -ContentType 'application/json' -Body (ConvertTo-Json -InputObject $identities)
         }
         $result = Invoke-WebRequest $url -Headers $headers
         $account = ($result.Content | ConvertFrom-Json)[0]
         if ($result.Content -match 'synthetic in|synthetic out|"secret"|"smtpPassword"' -or
             !$account.configured -or $account.enabled -or $account.servers.outgoing.port -ne 587) {
             throw 'Account projection failed'
+        }
+        if ($account.identities.Count -ne 2 -or ($account.identities | Where-Object default).email -ne 'alias@example.test') {
+            throw 'Sender identity did not persist'
         }
         $fixture.secret = $fixture.smtpPassword = ''
         $null = Invoke-RestMethod @post -Body ($fixture | ConvertTo-Json -Depth 6)

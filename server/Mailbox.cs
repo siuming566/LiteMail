@@ -257,6 +257,7 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
             a.Days,
             a.BodyDays,
             a.Servers,
+            identities = store.Identities(a),
             configured = a.Secret.Length > 0,
             a.OAuth,
             status = status.GetValueOrDefault(a.Id, "Waiting"),
@@ -297,6 +298,47 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
                 return Configure(input with { Secret = grant, Enabled = true });
             }
             catch { return Results.BadRequest(new { error = "Sign-in failed or cancelled. Select the matching Google account and grant mail access." }); }
+        });
+        api.MapPost("/accounts/{id}/check/{protocol}", async (string id, string protocol, CancellationToken ct) =>
+        {
+            var account = store.Accounts().SingleOrDefault(a => a.Id == id && a.Test == test);
+            if (account == null || string.IsNullOrEmpty(account.Secret) ||
+                account.Provider is not ("gmail" or "yahoo" or "imap" or "microsoft" or "test"))
+                return Results.BadRequest(new { error = "Use a configured direct mail account." });
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            try
+            {
+                switch (protocol)
+                {
+                    case "imap": await new Imap(account).Check(timeout.Token); break;
+                    case "smtp": await Outgoing.Check(account, timeout.Token); break;
+                    default: return Results.BadRequest();
+                }
+                return Results.Ok();
+            }
+            catch (Microsoft.Identity.Client.MsalUiRequiredException)
+            { return Results.BadRequest(new { error = "Reconnect Microsoft before testing." }); }
+            catch (AuthenticationException)
+            { return Results.BadRequest(new { error = protocol == "smtp" ? "SMTP login rejected. Check credentials and SMTP AUTH." : "IMAP login rejected. Check credentials and IMAP access." }); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine("Connection check failed ({0})", ex.GetType().Name);
+                return Results.BadRequest(new { error = "Connection failed. Check the host, port, and encryption." });
+            }
+        });
+        api.MapPut("/accounts/{id}/identities", (string id, SenderIdentity[] identities) =>
+        {
+            var account = store.Accounts().SingleOrDefault(a => a.Id == id);
+            if (account == null) return Results.NotFound();
+            if (identities.Length is < 1 or > 50 || identities.Any(i => i == null ||
+                    !i.Valid() || (i.Id == "primary" && i.Email != account.Email)) ||
+                identities.Count(i => i.Id == "primary") != 1 || identities.Count(i => i.Default) != 1 ||
+                identities.Select(i => i.Id).Distinct().Count() != identities.Length ||
+                identities.Select(i => i.Email).Distinct(StringComparer.OrdinalIgnoreCase).Count() != identities.Length)
+                return Results.BadRequest(new { error = "Check identity names, addresses and the default sender." });
+            store.SaveIdentities(account, identities);
+            return Results.Ok(identities);
         });
         api.MapPost("/sync", () => { Refresh(); return Results.Accepted(); });
         api.MapGet("/contacts", store.Contacts);

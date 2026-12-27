@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 
-sealed class Store(string root, IDataProtector protector) : IDisposable
+sealed partial class Store(string root, IDataProtector protector) : IDisposable
 {
     readonly SqliteConnection db = new(new SqliteConnectionStringBuilder
     {
@@ -35,6 +35,7 @@ sealed class Store(string root, IDataProtector protector) : IDisposable
             PRAGMA user_version=1;
             """));
         Exec("""
+            CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY REFERENCES accounts(id), payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ai_usage(day TEXT, model TEXT, requests INTEGER,
                 input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER, PRIMARY KEY(day,model));
             UPDATE drafts SET state='uncertain' WHERE state='submitting';

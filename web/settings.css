@@ -1,0 +1,165 @@
+.settings.mailbox-settings[open] {
+  width: min(960px, calc(100vw - 28px));
+  height: min(750px, calc(100dvh - 28px));
+  grid-template: minmax(0, 1fr) / minmax(185px, 25%) minmax(0, 1fr);
+  border-radius: 14px;
+  box-shadow: 0 24px 80px #0005;
+}
+.mailbox-settings .settings-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+}
+.settings-sidebar {
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 12px;
+  background: color-mix(in srgb, var(--surface), var(--ink, #697482) 5%);
+  border-right: 1px solid var(--line);
+}
+.mailbox-settings .settings-sidebar h2 {
+  margin: 0 8px 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-account-label {
+  padding: 0 8px 8px;
+  font-weight: 600;
+}
+.mailbox-settings .settings-sidebar .choices,
+.mailbox-settings .settings-sidebar [role='tablist'] {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+}
+.mailbox-settings .settings-sidebar [role='tablist'] {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.mailbox-settings .settings-sidebar button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  min-width: 0;
+  padding: 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+}
+.settings-sidebar button > span:last-child {
+  min-width: 0;
+}
+.settings-sidebar small,
+.identity-list small {
+  display: block;
+  overflow-wrap: anywhere;
+  opacity: .8;
+}
+.settings-sidebar button.selected,
+.settings-sidebar button[aria-selected='true'],
+.identity-list button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--blue), transparent 84%);
+  border-color: color-mix(in srgb, var(--blue), transparent 68%);
+}
+.settings-provider, .identity-avatar {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--blue), transparent 84%);
+  color: var(--blue);
+}
+.settings-provider[data-provider='gmail'] { color: #ec776e; }
+.settings-provider[data-provider^='yahoo'] { color: #ad88ff; }
+.settings-provider[data-provider='microsoft'] { color: #54bda9; }
+.mailbox-settings [role='tabpanel'] {
+  grid-area: 1 / 2;
+  padding: 24px 28px 0;
+  min-width: 0;
+}
+.settings-account-header, .settings-section-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-account-header { padding-right: 28px; margin-bottom: 19px; }
+.settings-account-header h3, .settings-section-title h3 { margin: 0; }
+.settings-account-header h3 { font-size: 1.4rem; }
+.settings-account-header small { opacity: .75; overflow-wrap: anywhere; }
+.settings-connection { color: var(--blue); font-size: .85rem; }
+.settings-sections {
+  display: flex;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 18px;
+  overflow: auto;
+}
+.settings-sections button {
+  padding: 9px 4px;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+.settings-sections button[aria-pressed='true'] { border-color: var(--blue); }
+.settings-form-group { display: grid; gap: 10px; }
+.mailbox-settings [hidden] { display: none !important; }
+.settings-section-title { justify-content: space-between; }
+.identity-list, .signature-box {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.identity-list button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  border-radius: 0;
+  padding: 10px 12px;
+}
+.identity-list button + button { border-top: 1px solid var(--line); }
+.identity-avatar { border-radius: 50%; font-weight: 650; }
+.identity-list .identity-default {
+  display: inline;
+  margin-left: 8px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--blue), transparent 87%);
+}
+.identity-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.signature-box { margin-top: 5px; }
+.signature-tools { display: flex; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+.signature-box [contenteditable] { padding: 9px; min-height: 66px; overflow-wrap: anywhere; }
+.mailbox-settings form > .policy:last-child {
+  bottom: 0;
+  padding: 12px 0;
+}
+.setup-finish button { margin-right: 8px; }
+@media (max-width: 620px) {
+  .settings.mailbox-settings[open] {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    padding: 12px;
+  }
+  .mailbox-settings .settings-sidebar h2 { margin-bottom: 8px; }
+  .settings-account-label, .settings-sidebar small { display: none; }
+  .mailbox-settings .settings-sidebar .choices,
+  .mailbox-settings .settings-sidebar [role='tablist'] {
+    display: flex;
+    overflow: auto;
+    margin-top: 4px;
+    padding-top: 0;
+  }
+  .settings-sidebar button { flex: none; }
+  .mailbox-settings [role='tabpanel'] { grid-area: 2 / 1; padding: 18px 14px 0; }
+}

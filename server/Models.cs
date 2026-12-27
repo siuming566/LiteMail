@@ -69,6 +69,7 @@ record Mail
     public string Cc { get; init; } = "";
     public string Bcc { get; init; } = "";
     public string ReplyTo { get; init; } = "";
+    public string? Identity { get; init; }
     public string Subject { get; init; } = "";
     public string MessageId { get; init; } = "";
     public string References { get; init; } = "";

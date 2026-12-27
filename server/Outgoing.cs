@@ -17,6 +17,11 @@ sealed class Outgoing(Store store)
         if (action is not ("send" or "save" or "discard") || (action != "discard" && account == null))
             return Results.BadRequest(new { error = "Check draft account and action." });
         if (action == "send" && !account!.Enabled) return Results.Conflict(new { error = "Account disabled." });
+        var identities = account == null ? [] : store.Identities(account);
+        var sender = input.Identity == null ? identities.SingleOrDefault(i => i.Default) :
+            identities.SingleOrDefault(i => i.Id == input.Identity);
+        if (action != "discard" && sender == null)
+            return Results.BadRequest(new { error = "Choose an available sender identity." });
         var files = new List<byte[]>();
         var parts = new List<Part>();
         foreach (var file in form.Files)
@@ -30,8 +35,10 @@ sealed class Outgoing(Store store)
         {
             Id = key,
             Account = account?.Id ?? "",
-            Name = account?.Name ?? "",
-            From = account?.Email ?? "",
+            Identity = sender?.Id,
+            Name = sender?.Name ?? "",
+            From = sender?.Email ?? "",
+            ReplyTo = sender?.ReplyTo ?? "",
             To = input.To,
             Cc = input.Cc,
             Bcc = input.Bcc,
@@ -75,6 +82,7 @@ sealed class Outgoing(Store store)
     {
         var msg = new MimeMessage { Subject = m.Subject, MessageId = m.MessageId, Date = DateTimeOffset.FromUnixTimeMilliseconds(m.Date) };
         msg.From.Add(new MailboxAddress(m.Name, m.From));
+        if (!string.IsNullOrEmpty(m.ReplyTo)) msg.ReplyTo.Add(MailboxAddress.Parse(m.ReplyTo));
         var envelope = new Dictionary<string, MailboxAddress>(StringComparer.OrdinalIgnoreCase);
         void Add(string addresses, InternetAddressList? target)
         {
@@ -156,6 +164,19 @@ sealed class Outgoing(Store store)
         return Results.NoContent();
     }
 
+    static SecureSocketOptions SmtpSecurity(Account account) =>
+        account.Test ? SecureSocketOptions.None :
+        account.Microsoft != null ? SecureSocketOptions.StartTls :
+        account.Servers?.Outgoing.Mode() ?? SecureSocketOptions.SslOnConnect;
+
+    internal static async Task Check(Account account, CancellationToken ct)
+    {
+        using var smtp = new SmtpClient();
+        await smtp.ConnectAsync(account.SmtpHost, account.SmtpPort, SmtpSecurity(account), ct);
+        await account.AuthenticateAsync(smtp, ct);
+        await smtp.DisconnectAsync(true, ct);
+    }
+
     public async Task Deliver(Account a, CancellationToken ct)
     {
         var jobs = store.Query("""
@@ -188,10 +209,7 @@ sealed class Outgoing(Store store)
             {
                 ct.ThrowIfCancellationRequested();
                 using var smtp = new SmtpClient { Timeout = 30000 };
-                var security = a.Test ? SecureSocketOptions.None :
-                    a.Microsoft != null ? SecureSocketOptions.StartTls :
-                    a.Servers?.Outgoing.Mode() ?? SecureSocketOptions.SslOnConnect;
-                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, security, ct);
+                await smtp.ConnectAsync(a.SmtpHost, a.SmtpPort, SmtpSecurity(a), ct);
                 try { await a.AuthenticateAsync(smtp, ct); }
                 catch (MailKit.Security.AuthenticationException) when (a.Microsoft != null)
                 {

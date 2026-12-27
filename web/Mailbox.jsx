@@ -123,8 +123,7 @@ function useDiscovery(service, records, { account, folder, q, unread }) {
   const targets = records
     .filter(
       (r, i) =>
-        r.enabled &&
-        (q || (i === account && r.folders?.includes(folder))),
+        r.enabled && (q || (i === account && r.folders?.includes(folder))),
     )
     .map((r) => r.id)
   const key = JSON.stringify([targets, q, q ? null : folder, unread])
@@ -301,6 +300,7 @@ export function useService(service, initial, criteria, selected) {
     accounts: records.map((r) => r.email),
     address: (i) => records[i].email,
     accountId: (i) => records[i]?.id,
+    senders: (i) => records[i]?.identities || [],
   }
   return {
     records,

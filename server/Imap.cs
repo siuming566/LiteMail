@@ -27,6 +27,12 @@ sealed partial class Imap(Account account)
         }
     }
 
+    public async Task Check(CancellationToken ct)
+    {
+        using var client = await Connect(ct);
+        await client.DisconnectAsync(true, ct);
+    }
+
     static bool Gmail(ImapClient client) => client.Capabilities.Contains(ImapCapability.GMailExt1);
 
     public async Task Watch(Action changed, CancellationToken ct)

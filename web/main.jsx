@@ -373,16 +373,32 @@ function App({ initial, service, records = [], test }) {
       account: originalAccount,
     } = m
     const target = forward ? '' : recipient(m) ? m.to : m.replyTo || m.from
+    const sender =
+      service && !forward
+        ? remote.identity
+            .senders(m.account)
+            .find((identity) =>
+              splitAddresses([to, cc, m.bcc].filter(Boolean).join(', ')).some(
+                (recipient) =>
+                  recipient.toLowerCase() === identity.email.toLowerCase(),
+              ),
+            )
+        : null
     const exclude = new Set(
-      [...accounts.map((_, i) => address(i)), ...splitAddresses(target)].map(
-        (s) => s.toLowerCase(),
-      ),
+      [
+        ...accounts.flatMap((_, i) => [
+          address(i),
+          ...(identity.senders?.(i) || []).map((s) => s.email),
+        ]),
+        ...splitAddresses(target),
+      ].map((s) => s.toLowerCase()),
     )
     const others = splitAddresses([to, cc].join(',')).filter(
       (s) => !exclude.has(s.toLowerCase()),
     )
     write({
       account: m.account,
+      identity: sender?.id,
       to: target,
       cc:
         mode === 'Reply all'
@@ -448,12 +464,22 @@ function App({ initial, service, records = [], test }) {
   }
   // Count only time when the loaded message is actually visible in the reader.
   useEffect(() => {
-    if (!ready || !current?.unread || current.folder === 'Drafts' || keepUnread.current === current.id) return
+    if (
+      !ready ||
+      !current?.unread ||
+      current.folder === 'Drafts' ||
+      keepUnread.current === current.id
+    )
+      return
     let timer
     function schedule() {
       clearTimeout(timer)
       const reader = document.querySelector('article')
-      if (document.visibilityState !== 'visible' || !reader?.getClientRects().length) return
+      if (
+        document.visibilityState !== 'visible' ||
+        !reader?.getClientRects().length
+      )
+        return
       timer = setTimeout(() => patch(current, { unread: false }), 2000)
     }
     schedule()
@@ -538,7 +564,10 @@ function App({ initial, service, records = [], test }) {
     )
     if (targets.length) {
       const apply = (fields) => {
-        if (fields.unread === true && targets.some((row) => row.id === current?.id))
+        if (
+          fields.unread === true &&
+          targets.some((row) => row.id === current?.id)
+        )
           keepUnread.current = current.id
         targets.forEach((row) => patch(row, fields))
       }
@@ -788,9 +817,7 @@ function App({ initial, service, records = [], test }) {
                 {expanded[i] && (
                   <div className="sub">
                     {allFolders(i).map((f) => nav(i, f))}
-                    <button
-                      onClick={() => newFolder(i)}
-                    >
+                    <button onClick={() => newFolder(i)}>
                       <Plus />
                       New folder
                     </button>

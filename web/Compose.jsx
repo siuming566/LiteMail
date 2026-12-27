@@ -19,7 +19,7 @@ import './compose.css'
 const fields = ['To', 'Cc', 'Bcc']
 const zoomLevels = [75, 90, 100, 110, 125, 150, 200]
 export default function Compose({ id, initial, contacts, save, error, close }) {
-  const { accounts, address, service, accountId } = useMailbox()
+  const { accounts, address, service, accountId, senders } = useMailbox()
   const [history, setHistory] = useState({})
   useEffect(() => {
     if (!service) return
@@ -38,6 +38,26 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
     'signature-' + (service ? 'service-' + accountId(i) : i)
   const defaultSignature = service ? '' : 'Kind regards,\nTaylor'
   const [mail, set] = useState(initial)
+  const choices = accounts.flatMap((label, account) => {
+    const identities = senders?.(account) || []
+    return identities.length
+      ? identities.map((identity) => ({
+          ...identity,
+          account,
+          label: identity.name + ' · ' + identity.email,
+        }))
+      : [
+          {
+            account,
+            id: '',
+            label: service ? label : label + ' · ' + address(account),
+          },
+        ]
+  })
+  const selected =
+    choices.find((s) => s.account === mail.account && s.id === mail.identity) ||
+    choices.find((s) => s.account === mail.account && s.default) ||
+    choices.find((s) => s.account === mail.account)
   const [pending, type] = useState({ To: '', Cc: '', Bcc: '' })
   const [bcc, toggle] = useState(!!initial.bcc)
   const [zoom, scale] = useState(() => {
@@ -88,6 +108,10 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
     if (files.length) update({ files: [...mail.files, ...files] })
   }
   function signature() {
+    if (selected?.signature) {
+      run('insertHTML', '<br>' + clean(selected.signature))
+      return
+    }
     run(
       'insertText',
       '\n' +
@@ -181,7 +205,8 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
       ...recipients,
       id,
       name: 'Me',
-      from: address(mail.account),
+      from: selected?.email || address(mail.account),
+      identity: mail.identity || selected?.id || undefined,
       date: Date.now(),
       unread: false,
       folder: action === 'send' ? 'Sent' : 'Drafts',
@@ -264,7 +289,7 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
     ],
     Options: [
       [bcc ? 'Hide Bcc' : 'Show Bcc', () => toggle(!bcc)],
-      ['Edit signature', configure],
+      ...(!service || !selected?.id ? [['Edit signature', configure]] : []),
       [
         spell ? 'Disable spell check' : 'Enable spell check',
         () => {
@@ -350,12 +375,30 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
         <select
           aria-label="From"
           title={address(mail.account)}
-          value={mail.account}
-          onChange={(e) => update({ account: +e.target.value })}
+          value={
+            mail.identity &&
+            !choices.some(
+              (s) => s.account === mail.account && s.id === mail.identity,
+            )
+              ? 'missing'
+              : choices.indexOf(selected)
+          }
+          onChange={(e) => {
+            const sender = choices[Number(e.target.value)]
+            update({ account: sender.account, identity: sender.id })
+          }}
         >
-          {accounts.map((a, i) => (
-            <option key={a} value={i}>
-              {service ? a : a + ' · ' + address(i)}
+          {mail.identity &&
+            !choices.some(
+              (s) => s.account === mail.account && s.id === mail.identity,
+            ) && (
+              <option value="missing" disabled>
+                Choose a sender identity
+              </option>
+            )}
+          {choices.map((s, i) => (
+            <option key={s.account + ':' + s.id} value={i}>
+              {s.label}
             </option>
           ))}
         </select>
