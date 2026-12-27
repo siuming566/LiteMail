@@ -488,14 +488,16 @@ test('providers settings separates connections from model selection', async ({ p
   await page.screenshot({ path: 'test-results/ai-providers-dark.png' })
 })
 
-test('cold start makes zero AI calls while chat panel stays hidden', async ({ page }) => {
+test('cold start discovers models without opening chat or requesting inference', async ({ page }) => {
   const mock = mockService(page)
   await mock.setup()
   await page.goto('/?service')
   await page.getByLabel('Service token').fill('synthetic')
   await page.getByText('Connect', { exact: true }).click()
   await expect(page.getByText('Q4 Budget Decisions').first()).toBeVisible()
-  expect(mock.requested.some((r) => r.includes('ai/chat') || r.includes('ai/execution') || r.includes('ai/catalog'))).toBe(false)
+  await expect.poll(() => mock.requested.filter((r) => r === 'GET ai/catalog')).toHaveLength(1)
+  expect(mock.requested.some((r) => r.includes('ai/chat') || r.includes('ai/execution'))).toBe(false)
+  expect(mock.runBodies).toHaveLength(0)
 })
 
 test('grouped model picker search, effort recall, recents, remember toggle and chat UX', async ({ page }) => {

@@ -194,10 +194,9 @@ test('reply layout, protected quote and autosave', async ({ page }) => {
   expect(await font(reply.locator('.editor'))).toEqual(
     await font(page.locator('.body')),
   )
-  await expect(page.locator('.row strong').first()).toHaveCSS(
-    'font-weight',
-    '600',
-  )
+  const openedRow = page.locator('.row.selected')
+  await expect(openedRow.locator('.dot')).toHaveCount(0)
+  await expect(openedRow.locator('strong')).toHaveCSS('font-weight', '400')
   await expect(page.locator('h1')).toHaveCSS('font-weight', '600')
   await reply.getByLabel('From', { exact: true }).selectOption('1')
   await reply
