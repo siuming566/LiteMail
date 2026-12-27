@@ -186,6 +186,9 @@ footer,
   height: 1.45em;
   width: 1.45em;
 }
+.tools .ai-toggle[aria-pressed='true'] > svg {
+  color: var(--blue);
+}
 .tools .lucide-chevron-down {
   width: 0.95em;
 }
