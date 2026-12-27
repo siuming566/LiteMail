@@ -563,7 +563,7 @@ sealed class AutomationCompiler(AutomationStore autoStore, AiProviders providers
             {
                 Plan = null,
                 Status = "invalid",
-                Errors = [new AutomationError(0, "provider_unavailable", resolveErr ?? "Select an HTTP or Ollama model for automation.")],
+                Errors = [new AutomationError(0, "provider_unavailable", resolveErr ?? "Select a model for automation.")],
                 Summaries = [],
                 Updated = now.ToUnixTimeMilliseconds()
             };

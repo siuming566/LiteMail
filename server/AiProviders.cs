@@ -810,8 +810,8 @@ sealed partial class AiProviders
     internal async Task<StructuredResult> CompleteStructuredAsync(
         ResolvedRequest resolved, string systemPrompt, string userPrompt, CancellationToken ct)
     {
-        if (resolved.Kind is not ("compatible" or "ollama" or "anthropic"))
-            return new(null, null, "CLI providers are unavailable for unattended automation.");
+        if (resolved.Kind is not ("compatible" or "ollama" or "anthropic" or "codex"))
+            return new(null, null, "This provider is unavailable for unattended automation.");
         if (!VerifyRevisionUnchanged(resolved, out var revError))
             return new(null, null, revError);
 
@@ -819,6 +819,26 @@ sealed partial class AiProviders
         timeout.CancelAfter(TimeSpan.FromSeconds(AutomationConstants.InferenceTimeoutSeconds));
         try
         {
+            if (resolved.Kind == "codex")
+            {
+                var (reply, cliUsage, error) = await AiAssist.RunAgentAsync(
+                    systemPrompt + "\nReturn the requested JSON as a serialized string in payload, with action set to result.",
+                    userPrompt, ["result"], timeout.Token, resolved.WireModelId,
+                    resolved.ActualEffort ?? "low", store, automation: true);
+                ct.ThrowIfCancellationRequested();
+                if (reply == null)
+                    return new(null, cliUsage, timeout.IsCancellationRequested ? "Codex timed out." : error,
+                        Transient: timeout.IsCancellationRequested);
+                using var envelope = JsonDocument.Parse(reply);
+                if (envelope.RootElement.ValueKind != JsonValueKind.Object ||
+                    !envelope.RootElement.TryGetProperty("action", out var action) ||
+                    action.ValueKind != JsonValueKind.String || action.GetString() != "result" ||
+                    !envelope.RootElement.TryGetProperty("payload", out var payload) ||
+                    payload.ValueKind != JsonValueKind.String)
+                    return new(null, cliUsage, "Codex returned an invalid result.");
+                return new(payload.GetString(), cliUsage, null);
+            }
+
             var isOllama = resolved.Kind == "ollama";
             var isAnthropic = resolved.Kind == "anthropic";
             var url = resolved.Endpoint + (isOllama ? "/api/chat" : isAnthropic ? "/messages" : "/chat/completions");

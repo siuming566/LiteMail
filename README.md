@@ -20,7 +20,7 @@ The message editor also includes tools for shortening a draft, adjusting its ton
 
 ## Mail automation
 
-In **Favourites → AI Activity → Rules**, you can describe how LiteMail should handle incoming mail and scheduled tasks. Select the accounts and model, then enter one instruction per line.
+In **Favourites → AI Activities → Rules**, you can describe how LiteMail should handle incoming mail and scheduled tasks. Select the accounts and model, then enter one instruction per line.
 
 ```text
 Flag GitHub comments that need my attention.
@@ -37,7 +37,7 @@ LiteMail uses the model to interpret rules when you save them. Tasks based on da
 
 ### Briefings and activity reports
 
-**AI Activity** is a local mailbox for scheduled briefings, automation summaries, and items that need your review. A morning briefing can group outstanding decisions and link directly to the relevant conversations. You can search and flag reports without adding messages to your email account.
+**AI Activities** is a local mailbox for scheduled briefings, automation summaries, and items that need your review. A morning briefing can group outstanding decisions and link directly to the relevant conversations. You can search and flag reports without adding messages to your email account.
 
 ![A morning briefing with links to the original conversations and a list of earlier activity reports](docs/screenshots/ai-activity.png)
 
@@ -83,7 +83,7 @@ LiteMail supports [Gmail, Google Workspace, Yahoo, and custom IMAP/SMTP accounts
 
 ### AI providers
 
-Open **Settings → AI Assist** to [configure a provider](docs/guide.md#other-ai-providers). Automated rules support Ollama, Anthropic, and OpenAI-compatible APIs. Supported command-line providers are available for interactive use. Hosted providers may charge for usage.
+Open **Settings → AI Assist** to [configure a provider](docs/guide.md#other-ai-providers). Automated rules support Codex CLI, Ollama, Anthropic, and OpenAI-compatible APIs. Antigravity and Claude Code are available for interactive use. Hosted providers may charge for usage.
 
 ## Privacy and permissions
 

@@ -99,7 +99,7 @@ sealed partial class AiProviders
     internal record ManualModelRequest(string ModelId);
 
     readonly ConcurrentDictionary<string, ConnectionCatalog> catalogCache = new(StringComparer.Ordinal);
-    readonly ConcurrentDictionary<string, Task<ConnectionCatalog>> inflightRefreshes = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<string, Lazy<Task<ConnectionCatalog>>> inflightRefreshes = new(StringComparer.Ordinal);
 
     List<ConnectionRecord> StoredConnections() => store.Query(
         "SELECT id,kind,name,endpoint,secret,enabled,dismissed,revision,manual_models FROM ai_connections ORDER BY created, name",
@@ -390,7 +390,8 @@ sealed partial class AiProviders
             ChatEligible: true,
             ComposerEligible: true,
             Availability: "available",
-            Source: "discovered")).ToArray();
+            Source: "discovered",
+            AutomationEligible: exe != null)).ToArray();
 
         if (exe == null && entries.Length == 0)
             return new ConnectionCatalog(conn.Id, conn.Revision, "offline",
@@ -411,7 +412,7 @@ sealed partial class AiProviders
             return Task.FromResult(GetCachedOrPlaceholder(conn));
 
         var inflightKey = $"{conn.Id}@{conn.Revision}";
-        return inflightRefreshes.GetOrAdd(inflightKey, _ => Task.Run(async () =>
+        return inflightRefreshes.GetOrAdd(inflightKey, _ => new Lazy<Task<ConnectionCatalog>>(async () =>
         {
             try
             {
@@ -427,9 +428,9 @@ sealed partial class AiProviders
             }
             finally
             {
-                inflightRefreshes.TryRemove(inflightKey, out Task<ConnectionCatalog>? _);
+                inflightRefreshes.TryRemove(inflightKey, out Lazy<Task<ConnectionCatalog>>? _);
             }
-        }));
+        })).Value;
     }
 
     async Task<ConnectionCatalog> DiscoverAsync(ConnectionRecord conn, CancellationToken ct)
@@ -734,11 +735,11 @@ sealed partial class AiProviders
     internal async Task<object> BuildCatalogResponseAsync(bool refresh, CancellationToken ct)
     {
         var connections = AllConnections(probeBuiltInExecutables: true);
-        if (refresh)
-        {
-            await Task.WhenAll(connections.Where(c => c.Enabled && !c.ReadOnly && !c.NeedsRepair)
-                .Select(c => RefreshConnectionAsync(c, ct)));
-        }
+        await Task.WhenAll(connections
+            .Where(c => c.Enabled && !c.ReadOnly && !c.NeedsRepair)
+            .Where(c => refresh || (c.Kind is "agy" or "claude" &&
+                (!catalogCache.TryGetValue(c.Id, out var cached) || cached.Revision != c.Revision)))
+            .Select(c => RefreshConnectionAsync(c, refresh ? ct : CancellationToken.None)));
 
         var connectionDtos = new List<object>();
         var allEntries = new List<CatalogEntry>();
@@ -833,7 +834,7 @@ sealed partial class AiProviders
         if (string.IsNullOrEmpty(connectionId))
         {
             if (surface == "automation")
-                return (null, "Select an HTTP or Ollama model for unattended automation.");
+                return (null, "Select a model for unattended automation.");
             var codex = FindConnection(BuiltInCodexId);
             if (codex is not { Enabled: true })
                 return (null, "Codex CLI is disabled. Select another provider and model.");
@@ -879,12 +880,14 @@ sealed partial class AiProviders
                 conn.Name + " · Local CLI", "default", "default", UsesActionProtocol: true, CustomCommand: cmd), null);
         }
 
-        if (surface == "automation" && conn.Kind is not ("compatible" or "anthropic" or "ollama"))
-            return (null, "CLI providers are unavailable for unattended automation until non-interactive tool-disabled execution is verified.");
+        if (surface == "automation" && conn.Kind is not ("compatible" or "anthropic" or "ollama" or "codex"))
+            return (null, "This provider is unavailable for unattended automation. Choose Codex CLI or an API provider.");
 
         var requestedFamily = string.IsNullOrWhiteSpace(familyId) ? legacyModel : familyId;
         if (conn.Kind == "codex")
         {
+            if (surface == "automation" && (Executable("codex") == null || string.IsNullOrWhiteSpace(requestedFamily)))
+                return (null, "Select a model from a signed-in Codex CLI installation.");
             var actualEffort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
             if (string.IsNullOrEmpty(requestedFamily))
             {

@@ -55,14 +55,14 @@ function makeCatalog() {
         efforts: ['low'],
         chatEligible: true,
         composerEligible: true,
-        automationEligible: false,
+        automationEligible: true,
       },
     ],
     aliases: [],
   }
 }
 
-test('AI Activity virtual mailbox, real folder collision, linked mail and Rules editor', async ({
+test('AI Activities virtual mailbox, real folder collision, linked mail and Rules editor', async ({
   page,
 }) => {
   const account = makeAccount()
@@ -247,6 +247,9 @@ test('AI Activity virtual mailbox, real folder collision, linked mail and Rules 
           id: 'rev-1',
           version: 1,
           text: savedRulesBody.text,
+          connectionId: savedRulesBody.connectionId,
+          familyId: savedRulesBody.familyId,
+          effort: savedRulesBody.effort,
           status: 'valid',
           errors: [],
           summaries: [
@@ -335,9 +338,9 @@ test('AI Activity virtual mailbox, real folder collision, linked mail and Rules 
   // Now open virtual AI Activity in Favourites.
   const msgCountBefore = messageHits.length
   const discCountBefore = discoverHits.length
-  await page.locator('aside > button', { hasText: 'AI Activity' }).click()
-  await expect(page.locator('.messages h2')).toHaveText('AI Activity')
-  await expect(page.locator('.tools button.primary', { hasText: 'Rules' })).toBeVisible()
+  await page.getByRole('button', { name: 'AI Activities' }).click()
+  await expect(page.locator('.messages h2')).toHaveText('AI Activities')
+  await expect(page.locator('.activity-heading').getByRole('button', { name: 'Rules' })).toBeVisible()
   // Real-mail Reply/Forward/Archive/Move buttons are hidden in AI Activity view.
   await expect(page.locator('.tools button', { hasText: 'Reply' })).toHaveCount(0)
   await expect(page.locator('.tools button', { hasText: 'Archive' })).toHaveCount(0)
@@ -352,21 +355,25 @@ test('AI Activity virtual mailbox, real folder collision, linked mail and Rules 
   // Clicking linked mail navigates to message and offers Back to AI Activity.
   await page.locator('.activity-link-btn', { hasText: 'Open discussion email' }).click()
   await expect(page.locator('article h1')).toHaveText('PR #42 discussion')
-  await page.getByRole('button', { name: 'Back to AI Activity' }).click()
-  await expect(page.locator('.messages h2')).toHaveText('AI Activity')
+  await page.getByRole('button', { name: 'Back to AI Activities' }).click()
+  await expect(page.locator('.messages h2')).toHaveText('AI Activities')
 
   // Clicking unavailable linked mail shows "Message unavailable" + scoped search.
   await page.locator('.activity-link-btn', { hasText: 'Deleted source email' }).click()
   await expect(page.getByText('Message unavailable')).toBeVisible()
   await expect(page.getByRole('button', { name: /archived policy/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Back to AI Activity' }).click()
+  await page.getByRole('button', { name: 'Back to AI Activities' }).click()
 
   // Open Rules dialog: save -> compile -> preview -> enable -> pause.
-  await page.locator('.tools button.primary', { hasText: 'Rules' }).click()
+  await expect(page.locator('.tools').getByRole('button', { name: 'Rules' })).toHaveCount(0)
+  await page.locator('.activity-heading').getByRole('button', { name: 'Rules' }).click()
   const dialog = page.getByRole('dialog', { name: 'AI Rules' })
   await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: /^Automation model:/ }).click()
+  await dialog.getByRole('option', { name: /GPT-6.1 Terra/ }).click()
   await dialog.locator('textarea').fill('Highlight GitHub comments')
   await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect.poll(() => savedRulesBody?.connectionId).toBe('builtin-codex')
   await expect(dialog.getByText('On incoming Inbox mail: for GitHub comments, flag.')).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Test' })).toBeDisabled()
   await dialog.getByLabel(/I understand what data is sent/).check()

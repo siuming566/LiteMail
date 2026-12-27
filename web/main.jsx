@@ -290,12 +290,16 @@ function App({ initial, service, records = [], test }) {
           (m) =>
             m.unread && m.folder === 'Inbox' && (i === -1 || m.account === i),
         ).length
+  useEffect(() => {
+    if (!service) return
+    service.api('ai/catalog').catch(() => {})
+  }, [service])
   const unreadTotal = count(-1)
   useEffect(() => {
     window.chrome?.webview?.postMessage('unread:' + unreadTotal)
   }, [unreadTotal])
   const heading = activityView
-    ? 'AI Activity'
+    ? 'AI Activities'
     : q
       ? 'Search results'
       : account === -1 && folder === 'Inbox'
@@ -936,16 +940,7 @@ function App({ initial, service, records = [], test }) {
           >
             <Menu />
           </button>
-          {activityView ? (
-            <button
-              className="primary"
-              onClick={() => setRulesOpen(true)}
-              title="Open AI Rules"
-            >
-              <Sparkle />
-              Rules
-            </button>
-          ) : (
+          {!activityView && (
             <div className="split">
               <button onClick={() => start()}>
                 <Plus />
@@ -960,7 +955,7 @@ function App({ initial, service, records = [], test }) {
               </Drop>
             </div>
           )}
-          <i />
+          {!activityView && <i />}
           {!activityView &&
             actions.map(([label, fn], i) => {
               const Icon = [Reply, ReplyAll, Forward][i]
@@ -1061,8 +1056,8 @@ function App({ initial, service, records = [], test }) {
                     className={activityView ? 'selected' : ''}
                     onClick={() => openActivityView()}
                   >
-                    <Sparkle />
-                    <span>AI Activity</span>
+                    <Sparkle className="activity-icon" />
+                    <span>AI Activities</span>
                     {activityUnread > 0 && <b>{activityUnread}</b>}
                   </button>
                 )}
@@ -1098,7 +1093,17 @@ function App({ initial, service, records = [], test }) {
           </aside>
           <section className="messages">
             <div className="filters">
-              <h2>{heading}</h2>
+              {activityView ? (
+                <header className="activity-heading">
+                  <h2>{heading}</h2>
+                  <button className="primary" onClick={() => setRulesOpen(true)}>
+                    <Sparkle />
+                    Rules
+                  </button>
+                </header>
+              ) : (
+                <h2>{heading}</h2>
+              )}
               <div>
                 <button
                   className={!unread ? 'active' : ''}
@@ -1362,7 +1367,7 @@ function App({ initial, service, records = [], test }) {
                     onClick={() => openActivityView(returnToActivity)}
                   >
                     <ArrowLeft />
-                    Back to AI Activity
+                    Back to AI Activities
                   </button>
                 </div>
                 <div className="empty">
@@ -1400,7 +1405,7 @@ function App({ initial, service, records = [], test }) {
                       onClick={() => openActivityView(returnToActivity)}
                     >
                       <ArrowLeft />
-                      Back to AI Activity
+                      Back to AI Activities
                     </button>
                   </div>
                 )}

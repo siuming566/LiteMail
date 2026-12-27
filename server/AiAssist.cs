@@ -183,7 +183,7 @@ static class AiAssist
     }
 
     internal static async Task<(string? Message, Usage? Tokens, string? Error)> RunAgentAsync(
-        string prompt, string json, string[] actions, CancellationToken aborted, string? model, string effort, Store store)
+        string prompt, string json, string[] actions, CancellationToken aborted, string? model, string effort, Store store, bool automation = false)
     {
         effort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
         if (string.IsNullOrEmpty(model) ? effort != "low" :
@@ -209,7 +209,18 @@ static class AiAssist
             "--disable", "multi_agent", "--disable", "skill_search",
             "-c", "web_search=\"disabled\"", "-c", $"model_reasoning_effort=\"{effort}\""
         ];
+        if (automation)
+        {
+            start.ArgumentList.Add("--ask-for-approval");
+            start.ArgumentList.Add("never");
+        }
         foreach (var arg in args) start.ArgumentList.Add(arg);
+        if (automation)
+        {
+            foreach (var arg in new[] { "--ignore-rules", "--disable", "plugins", "--disable", "hooks",
+                         "--disable", "multi_agent_v2", "-c", "mcp_servers={}" })
+                start.ArgumentList.Add(arg);
+        }
         if (!string.IsNullOrEmpty(model))
         {
             start.ArgumentList.Add("--model");

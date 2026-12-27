@@ -335,12 +335,12 @@ export function resolveSurfaceSelection(catalog, surfaceState, surface) {
         return {
           status: 'empty',
           reason:
-            'No HTTP or Ollama models available. Add an OpenAI-compatible, Anthropic, or Ollama provider in Settings. CLI providers are unavailable for unattended automation.',
+            'No models available for Rules. Sign in to Codex CLI or add an OpenAI-compatible, Anthropic, or Ollama provider in Settings.',
         }
       }
       return {
         status: 'needs_choice',
-        reason: 'Choose an HTTP or Ollama model for automation.',
+        reason: 'Choose a model for automation.',
       }
     }
     const codex = byConnId.get('builtin-codex')

@@ -44,7 +44,7 @@ export default function AiRulesDialog({
   const [scopeChanged, setScopeChanged] = useState(false)
   const [acceptExposure, setAcceptExposure] = useState(false)
   const [surfaceState, setSurfaceState] = useState(() => loadSurfaceState('automation'))
-  const { catalog, loading: catalogLoading, reload: reloadCatalog, addManualModel } = useAiCatalog(service, true)
+  const { catalog, loading: catalogLoading, refreshAll, addManualModel } = useAiCatalog(service, true)
 
   const resolved = resolveSurfaceSelection(catalog, surfaceState, 'automation')
   const [modelChanged, setModelChanged] = useState(false)
@@ -302,7 +302,7 @@ export default function AiRulesDialog({
               handleSelectModel({ ...resolved.selection, effort })
             }}
             onManageProviders={onManageProviders}
-            onRetry={reloadCatalog}
+            onRetry={refreshAll}
             onAddManualModel={addManualModel}
             label="Automation model"
           />
@@ -491,7 +491,7 @@ export default function AiRulesDialog({
                 </label>
               )}
               {requiresTrash && (
-                <p>Suspected spam stays in your Inbox. Review the linked messages in AI Activity.</p>
+                <p>Suspected spam stays in your Inbox. Review the linked messages in AI Activities.</p>
               )}
               <label className="grant-row">
                 <input

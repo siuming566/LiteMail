@@ -128,6 +128,14 @@ small {
 aside b,
 .row strong,
 .person strong,
+.activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+aside .activity-icon {
+  color: light-dark(#946200, #ffd43b);
+}
 h1,
 h2 {
   font-weight: 600;
