@@ -2,13 +2,15 @@ import React, { useState, useRef, useEffect } from 'react'
 import { research } from './research'
 import { clean } from './MessageBody'
 import { Maximize2, Minimize2, Settings, Sparkles } from 'lucide-react'
+import { AiSettings } from './AiSettings'
+import AiModelPicker from './AiModelPicker'
 import {
-  AiSettings,
-  defaults,
-  ModelFields,
-  resolveOptions,
-  useModels,
-} from './AiSettings'
+  loadAiState,
+  loadSurfaceState,
+  persistSurfaceSelection,
+  resolveSurfaceSelection,
+  useAiCatalog,
+} from './aiState'
 import { splitAddresses, valid } from './Recipients'
 
 const fields = ['To', 'Cc', 'Bcc']
@@ -166,14 +168,23 @@ export function useAssist({
   toggle,
 }) {
   const [target, open] = useState(null)
-  const [options, setOptions] = useState(null)
+  const [surfaceState, setSurfaceState] = useState(() =>
+    loadSurfaceState('composer'),
+  )
+  const [includePref, setIncludePref] = useState(
+    () => loadAiState().preferences.includeConversation !== false,
+  )
   const [settings, showSettings] = useState(false)
   const [expanded, expand] = useState(
     () => localStorage.getItem('aiExpanded') === 'true',
   )
-  const models = useModels(service, !!target)
-  const preferences = options ?? defaults()
-  const { include, model, effort } = resolveOptions(models, preferences)
+  const { catalog, loading: loadingCatalog, refreshAll, addManualModel } =
+    useAiCatalog(service, !!target)
+  const resolved = React.useMemo(
+    () => resolveSurfaceSelection(catalog, surfaceState, 'composer'),
+    [catalog, surfaceState],
+  )
+  const include = includePref
   const [scope, setScope] = useState('current')
   const instructionBox = useRef(null)
   const [exchange, setExchange] = useState(null)
@@ -275,7 +286,14 @@ export function useAssist({
   async function submit(e) {
     e.preventDefault()
     const instruction = e.currentTarget.elements.instruction.value.trim()
-    if (!instruction || active.current || !models) return
+    if (!instruction || active.current || resolved.status !== 'ready') return
+    const snap = {
+      connectionId: resolved.selection.connectionId,
+      familyId: resolved.selection.familyId,
+      effort: resolved.selection.effort,
+      connectionRevision: resolved.connection?.revision,
+      displayName: resolved.selection.displayName,
+    }
     const controller = new AbortController()
     active.current = controller
     work(true)
@@ -323,8 +341,10 @@ export function useAssist({
       const result = await research({
         request,
         service,
-        model,
-        effort,
+        connectionId: snap.connectionId,
+        familyId: snap.familyId,
+        connectionRevision: snap.connectionRevision,
+        effort: snap.effort,
         signal,
         progress,
         ask,
@@ -338,12 +358,8 @@ export function useAssist({
       if (controller.signal.aborted || finishing.current) return
       setLastRequest({
         usage: result?.usage,
-        model:
-          models.find((m) => m.id === model)?.name ||
-          (model.startsWith('profile:')
-            ? 'Unavailable profile'
-            : 'Codex default'),
-        effort,
+        model: snap.displayName || snap.familyId || 'Codex default',
+        effort: snap.effort,
       })
       if (edit.current !== version)
         throw Error('Draft changed. Reopen AI Assist to try again.')
@@ -429,12 +445,23 @@ export function useAssist({
     future.current = []
     close(bodyHtml !== undefined && !replaceSelection ? null : range)
   }
-  function changeOptions(next) {
-    if (next.model !== model) {
+  function selectModel(nextSel) {
+    const prev = surfaceState.selection
+    if (
+      prev?.connectionId !== nextSel.connectionId ||
+      prev?.familyId !== nextSel.familyId
+    ) {
       setExchange(null)
       setFollowUp(false)
     }
-    setOptions(next)
+    const updated = persistSurfaceSelection('composer', nextSel)
+    setSurfaceState(updated)
+  }
+  function changeEffort(nextEffort) {
+    if (!resolved?.selection) return
+    const nextSel = { ...resolved.selection, effort: nextEffort }
+    const updated = persistSurfaceSelection('composer', nextSel)
+    setSurfaceState(updated)
   }
   function insertAnswer() {
     const before = snapshot()
@@ -519,11 +546,20 @@ export function useAssist({
             </button>
           </div>
           {target.range && <BodyMarker range={target.range} editor={editor} />}
-          <ModelFields
-            models={models}
-            value={preferences}
-            onChange={changeOptions}
+          <AiModelPicker
+            surface="composer"
+            label="Model"
+            catalog={catalog}
+            loading={loadingCatalog}
+            resolved={resolved}
+            recents={surfaceState.recents}
+            effortByModel={surfaceState.effortByModel}
             disabled={working}
+            onSelect={selectModel}
+            onEffortChange={changeEffort}
+            onManageProviders={() => showSettings(true)}
+            onRetry={refreshAll}
+            onAddManualModel={addManualModel}
           />
           {mail.quote && (
             <label>
@@ -531,9 +567,7 @@ export function useAssist({
                 type="checkbox"
                 checked={include}
                 disabled={working}
-                onChange={(e) =>
-                  setOptions({ ...preferences, include: e.target.checked })
-                }
+                onChange={(e) => setIncludePref(e.target.checked)}
               />
               Include conversation
             </label>
@@ -569,7 +603,10 @@ export function useAssist({
                 <button type="button" onClick={() => close()}>
                   Cancel
                 </button>
-                <button className="ai-primary" disabled={working || !models}>
+                <button
+                  className="ai-primary"
+                  disabled={working || resolved.status !== 'ready'}
+                >
                   <Sparkles />
                   Apply <small>Ctrl ↵</small>
                 </button>
@@ -629,6 +666,20 @@ export function useAssist({
               )}
             </div>
           )}
+          {(resolved.status === 'unavailable' ||
+            resolved.status === 'empty') && (
+            <div className="ai-picker-warning" role="alert">
+              <span>{resolved.reason}</span>
+              {resolved.action === 'retry' && (
+                <button type="button" onClick={refreshAll}>
+                  Retry
+                </button>
+              )}
+              <button type="button" onClick={() => showSettings(true)}>
+                Manage providers
+              </button>
+            </div>
+          )}
           {error && <span role="alert">{error}</span>}
         </form>
       )}
@@ -636,7 +687,8 @@ export function useAssist({
         <AiSettings
           service={service}
           close={(next) => {
-            if (next) changeOptions(next)
+            if (next && typeof next.include === 'boolean')
+              setIncludePref(next.include)
             showSettings(false)
           }}
         />

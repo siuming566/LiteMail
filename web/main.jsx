@@ -150,6 +150,7 @@ function App({ initial, service, records = [], test }) {
     !!service &&
       (!records.length || records.every((r) => r.configured === false)),
   )
+  const [settingsTab, setSettingsTab] = useState(0)
   const [saved] = useState(() => (service ? restoreView(records) : {}))
   const [account, choose] = useState(saved.account ?? -1),
     [folder, open] = useState(saved.folder ?? 'Inbox')
@@ -1228,6 +1229,10 @@ function App({ initial, service, records = [], test }) {
                 context={aiContext}
                 onUiAction={handleAiAction}
                 onRunning={setAiRunning}
+                onManageProviders={() => {
+                  setSettingsTab(2)
+                  configure(true)
+                }}
               />
             </Suspense>
           )}
@@ -1286,7 +1291,11 @@ function App({ initial, service, records = [], test }) {
           <AccountSettings
             service={service}
             model={remote}
-            close={() => configure(false)}
+            initialTab={settingsTab}
+            close={() => {
+              setSettingsTab(0)
+              configure(false)
+            }}
             dark={dark}
             toggleTheme={toggleTheme}
             test={test}

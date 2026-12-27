@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Sparkle,
   Plus,
@@ -13,7 +13,14 @@ import {
   Download,
   Trash2,
 } from 'lucide-react'
-import { defaults, resolveOptions, useModels } from './AiSettings'
+import {
+  loadAiState,
+  loadSurfaceState,
+  persistSurfaceSelection,
+  resolveSurfaceSelection,
+  useAiCatalog,
+} from './aiState'
+import AiModelPicker from './AiModelPicker'
 import { useAiChat } from './useAiChat'
 import AiActivity from './AiActivity'
 import './ai-chat.css'
@@ -27,28 +34,38 @@ export default function AiChat({
   context,
   onUiAction,
   onRunning,
+  onManageProviders,
 }) {
-  const [saved, setSaved] = useState(defaults)
-  const models = useModels(service, true)
-  const [options, setOptions] = useState(() => ({
-    model: saved.model || '',
-    effort: saved.effort || 'low',
-  }))
+  const [prefs, setPrefs] = useState(() => loadAiState().preferences)
+  const [surfaceState, setSurfaceState] = useState(() => loadSurfaceState('chat'))
+  const { catalog, loading, refreshAll, addManualModel } = useAiCatalog(
+    service,
+    true,
+  )
   const [input, setInput] = useState('')
   const [showHistory, setShowHistory] = useState(false)
   const [copiedId, setCopiedId] = useState(null)
   const listRef = useRef(null)
   const textareaRef = useRef(null)
-  const persistHistory = saved.persistHistory !== false
+  const persistHistory = prefs.persistHistory !== false
+
   useEffect(() => {
-    function update() {
-      const next = defaults()
-      setSaved(next)
-      setOptions(next)
+    function updatePrefs() {
+      const state = loadAiState()
+      setPrefs(state.preferences)
     }
-    window.addEventListener('ai-defaults-changed', update)
-    return () => window.removeEventListener('ai-defaults-changed', update)
+    window.addEventListener('ai-preferences-changed', updatePrefs)
+    window.addEventListener('ai-defaults-changed', updatePrefs)
+    return () => {
+      window.removeEventListener('ai-preferences-changed', updatePrefs)
+      window.removeEventListener('ai-defaults-changed', updatePrefs)
+    }
   }, [])
+
+  const resolved = useMemo(
+    () => resolveSurfaceSelection(catalog, surfaceState, 'chat'),
+    [catalog, surfaceState],
+  )
 
   const chat = useAiChat({
     service,
@@ -56,14 +73,6 @@ export default function AiChat({
     onUiAction,
     onRunning,
   })
-
-  const agentModels = (models || []).filter((m) => m.agentCompatible !== false)
-  const incompatible = (models || []).filter((m) => m.agentCompatible === false)
-  const current = resolveOptions(agentModels, options)
-  const selectedModel = [
-    { id: '', name: 'Codex default', efforts: ['low'] },
-    ...agentModels,
-  ].find((m) => m.id === current.model)
 
   useEffect(() => {
     if (visible) textareaRef.current?.focus()
@@ -74,14 +83,28 @@ export default function AiChat({
       listRef.current.scrollTop = listRef.current.scrollHeight
   }, [chat.messages, chat.liveActivity, chat.progress])
 
+  function handleSelectModel(nextSel) {
+    const updated = persistSurfaceSelection('chat', nextSel)
+    setSurfaceState(updated)
+  }
+
+  function handleEffortChange(nextEffort) {
+    if (!resolved?.selection) return
+    const nextSel = { ...resolved.selection, effort: nextEffort }
+    const updated = persistSurfaceSelection('chat', nextSel)
+    setSurfaceState(updated)
+  }
+
   async function handleSubmit() {
-    if (!input.trim() || chat.running) return
+    if (!input.trim() || chat.running || resolved.status !== 'ready') return
     const text = input
     setInput('')
     const ok = await chat.submit({
       instruction: text,
-      model: current.model,
-      effort: current.effort,
+      connectionId: resolved.selection.connectionId,
+      familyId: resolved.selection.familyId,
+      effort: resolved.selection.effort,
+      connectionRevision: resolved.connection?.revision,
       context,
     })
     if (!ok) setInput(text)
@@ -103,6 +126,9 @@ export default function AiChat({
     const next = Math.max(300, Math.min(640, window.innerWidth - e.clientX))
     onResize(next)
   }
+
+  const canSubmit =
+    !!input.trim() && !chat.running && resolved.status === 'ready'
 
   return (
     <section
@@ -342,6 +368,21 @@ export default function AiChat({
           handleSubmit()
         }}
       >
+        {(resolved.status === 'unavailable' || resolved.status === 'empty') && (
+          <div className="ai-picker-warning" role="alert">
+            <span>{resolved.reason}</span>
+            {resolved.action === 'retry' && (
+              <button type="button" onClick={refreshAll}>
+                Retry
+              </button>
+            )}
+            {onManageProviders && (
+              <button type="button" onClick={onManageProviders}>
+                Manage providers
+              </button>
+            )}
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           rows={3}
@@ -357,45 +398,21 @@ export default function AiChat({
           }}
         />
         <div className="ai-chat-controls">
-          <select
-            aria-label="AI chat model"
-            disabled={!models || chat.running}
-            value={current.model}
-            onChange={(e) =>
-              setOptions(
-                resolveOptions(agentModels, {
-                  ...current,
-                  model: e.target.value,
-                }),
-              )
-            }
-          >
-            <option value="">Codex default</option>
-            {agentModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-            {incompatible.map((m) => (
-              <option key={m.id} value={m.id} disabled>
-                {m.name} (disabled in chat)
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="AI chat reasoning effort"
-            disabled={!models || chat.running}
-            value={current.effort}
-            onChange={(e) => setOptions({ ...current, effort: e.target.value })}
-          >
-            {(selectedModel?.efforts || ['low']).map((lvl) => (
-              <option key={lvl} value={lvl}>
-                {lvl === 'xhigh'
-                  ? 'Extra high'
-                  : lvl[0].toUpperCase() + lvl.slice(1)}
-              </option>
-            ))}
-          </select>
+          <AiModelPicker
+            surface="chat"
+            label="AI chat model"
+            catalog={catalog}
+            loading={loading}
+            resolved={resolved}
+            recents={surfaceState.recents}
+            effortByModel={surfaceState.effortByModel}
+            disabled={chat.running}
+            onSelect={handleSelectModel}
+            onEffortChange={handleEffortChange}
+            onManageProviders={onManageProviders}
+            onRetry={refreshAll}
+            onAddManualModel={addManualModel}
+          />
           {chat.running ? (
             <button
               type="button"
@@ -410,7 +427,7 @@ export default function AiChat({
               type="submit"
               className="ai-chat-submit"
               aria-label="Send instruction"
-              disabled={!input.trim()}
+              disabled={!canSubmit}
             >
               <ArrowUp size={15} />
             </button>

@@ -33,6 +33,9 @@ export async function research({
   service,
   request,
   account,
+  connectionId,
+  familyId,
+  connectionRevision,
   model,
   effort,
   signal,
@@ -141,10 +144,17 @@ export async function research({
     signal.throwIfAborted()
     progress(activity)
     const body = history.length ? { ...request, research: history } : request
-    const result = await service.api(
-      'ai/edit?' + new URLSearchParams({ model, effort }),
-      { method: 'POST', body, signal },
-    )
+    const params = new URLSearchParams()
+    if (connectionId) params.set('connectionId', connectionId)
+    if (familyId !== undefined && familyId !== null) params.set('familyId', familyId)
+    if (connectionRevision) params.set('connectionRevision', String(connectionRevision))
+    if (model) params.set('model', model)
+    if (effort) params.set('effort', effort)
+    const result = await service.api('ai/edit?' + params.toString(), {
+      method: 'POST',
+      body,
+      signal,
+    })
     signal.throwIfAborted()
     count(result?.usage)
     let edit = result?.edit ?? result

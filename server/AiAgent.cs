@@ -19,8 +19,11 @@ sealed class AiAgent(
     internal record RunRequest(
         string? ConversationId,
         string Instruction,
-        string? Model,
-        string? Effort,
+        string? Model = null,
+        string? Effort = null,
+        string? ConnectionId = null,
+        string? FamilyId = null,
+        long? ConnectionRevision = null,
         bool PersistHistory = true,
         string? Account = null,
         string? Folder = null,
@@ -106,7 +109,10 @@ sealed class AiAgent(
             return Results.BadRequest(new { error = "Enter an instruction." });
         if (request.Instruction.Length > 20_000)
             return Results.BadRequest(new { error = "Instruction is too long." });
-        if (!providers.IsAgentCompatible(request.Model, out var compatError))
+        var (resolved, compatError) = providers.ResolveSelection(
+            request.ConnectionId, request.FamilyId, request.Effort, request.Model,
+            "chat", request.ConnectionRevision);
+        if (resolved == null)
             return Results.BadRequest(new { error = compatError });
 
         var conv = conversations.CreateOrGet(
@@ -130,13 +136,15 @@ sealed class AiAgent(
         };
         conversations.Save(conv);
 
-        _ = Task.Run(() => ExecuteRunAsync(state, conv, request));
+        _ = Task.Run(() => ExecuteRunAsync(state, conv, request, resolved));
         return Results.Ok(new
         {
             runId,
             conversationId = conv.Id,
-            model = request.Model ?? "",
-            effort = request.Effort ?? "low"
+            connectionId = resolved.ConnectionId,
+            model = resolved.DisplayLabel,
+            wireModel = resolved.WireModelId,
+            effort = resolved.ActualEffort ?? "default"
         });
     }
 
@@ -352,7 +360,7 @@ sealed class AiAgent(
         return compacted;
     }
 
-    async Task ExecuteRunAsync(RunState state, AiConversations.ConversationRecord conv, RunRequest req)
+    async Task ExecuteRunAsync(RunState state, AiConversations.ConversationRecord conv, RunRequest req, AiProviders.ResolvedRequest resolved)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(state.Cts.Token);
         deadline.CancelAfter(MaxRunDuration);
@@ -385,7 +393,7 @@ sealed class AiAgent(
             var defaultAccount = AiMailTools.ResolveAccountId(mailbox, req.Account, null);
             var availableTools = tools.ListTools(dockerUsable);
             var schemas = availableTools.Select(t => t.Schema).ToArray();
-            var useNativeTools = !providers.UsesActionProtocol(req.Model);
+            var useNativeTools = !resolved.UsesActionProtocol;
             var systemPrompt = BuildSystemPrompt(availableTools, req, defaultAccount, dockerUsable, !useNativeTools);
 
             var runCtx = new AiTools.RunContext(
@@ -435,7 +443,7 @@ sealed class AiAgent(
                 history = CompactMessages(history, completedActions);
 
                 var turn = await providers.CompleteAgentAsync(
-                    req.Model, req.Effort, systemPrompt, history, schemas, useNativeTools, ct);
+                    resolved, systemPrompt, history, schemas, ct);
                 ct.ThrowIfCancellationRequested();
 
                 if (turn.Usage != null)
@@ -624,8 +632,8 @@ sealed class AiAgent(
                 Role: "assistant",
                 Text: finalText,
                 Timestamp: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Model: req.Model,
-                Effort: req.Effort,
+                Model: $"{resolved.ConnectionName} · {resolved.DisplayLabel}",
+                Effort: resolved.ActualEffort,
                 Activity: activity.ToArray(),
                 Refs: refs.ToArray(),
                 Files: files.ToArray(),

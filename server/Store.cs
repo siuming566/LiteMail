@@ -38,6 +38,13 @@ sealed partial class Store(string root, IDataProtector protector) : IDisposable
             CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY REFERENCES accounts(id), payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ai_profiles(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
                 endpoint TEXT NOT NULL, model TEXT NOT NULL, secret TEXT);
+            CREATE TABLE IF NOT EXISTS ai_connections(id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+                endpoint TEXT NOT NULL, secret TEXT, enabled INTEGER NOT NULL DEFAULT 1, dismissed INTEGER NOT NULL DEFAULT 0,
+                revision INTEGER NOT NULL DEFAULT 1, manual_models TEXT NOT NULL DEFAULT '[]',
+                created INTEGER NOT NULL, updated INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS ai_profile_aliases(profile_id TEXT PRIMARY KEY, connection_id TEXT NOT NULL,
+                family_id TEXT NOT NULL, effort TEXT, raw_model TEXT NOT NULL, legacy_name TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ai_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS ai_usage(day TEXT, model TEXT, requests INTEGER,
                 input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER, PRIMARY KEY(day,model));
             CREATE TABLE IF NOT EXISTS ai_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL,

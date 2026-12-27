@@ -466,6 +466,26 @@ try {
   assert(listAfter.some((c) => c.id === flow.started.conversationId), 'Persisted conversation missing after restart')
   assert(!listAfter.some((c) => c.id === nonPersist.started.conversationId), 'Non-persisted conversation leaked to DB')
 
+  // 10b. Mid-run connection change/disable stops immediately without rerouting to another destination
+  modelCalls.length = 0
+  const connId = (await api('ai/connections')).find((c) => c.kind === 'compatible')?.id
+  assert(connId, 'Expected migrated compatible connection')
+  const midRun = await api('ai/chat/runs', {
+    method: 'POST',
+    body: {
+      connectionId: connId,
+      familyId: 'fixture-model',
+      instruction: 'mid-run disable check',
+      persistHistory: false,
+    },
+  })
+  await api(`ai/connections/${connId}`, { method: 'PATCH', body: { enabled: false } })
+  const midEvents = await readRunEvents(midRun.runId, 0)
+  const midDone = midEvents.find((e) => e.event === 'done' || e.event === 'cancelled')
+  assert(midDone, 'Expected mid-run completion')
+  assert(midDone.data.message.text.includes('disabled') || midDone.data.message.text.includes('changed'), 'Expected mid-run abort message')
+  await api(`ai/connections/${connId}`, { method: 'PATCH', body: { enabled: true } })
+
   // 11. Optional real Docker isolation suite (enabled when LITEMAIL_TEST_DOCKER=1)
   if (process.env.LITEMAIL_TEST_DOCKER === '1') {
     await api('ai/execution/config', { method: 'PUT', body: { mode: 'docker', timeoutSeconds: 15, autoCleanup: true } })

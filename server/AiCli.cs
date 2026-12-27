@@ -6,23 +6,19 @@ sealed partial class AiProviders
     static bool ValidCliModel(string? model) => model is { Length: > 0 and <= 200 } &&
         char.IsAsciiLetterOrDigit(model[0]) && model.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    Profile? FindProfile(string? model) => model?.StartsWith(Prefix, StringComparison.Ordinal) == true &&
-        Guid.TryParse(model[Prefix.Length..], out var id) ? Profiles().Find(p => p.Id == id) : null;
-
-    internal bool UsesActionProtocol(string? model) =>
-        model?.StartsWith(Prefix, StringComparison.Ordinal) != true ||
-        FindProfile(model) is { Kind: "codex" or "agy" or "claude" };
-
-    static AiAssist.Model ProfileModel(Profile p)
+    internal bool UsesActionProtocol(string? model)
     {
-        var provider = p.Kind switch
+        if (string.IsNullOrEmpty(model)) return true;
+        if (!model.StartsWith(Prefix, StringComparison.Ordinal)) return true;
+        if (!Guid.TryParse(model[Prefix.Length..], out var id)) return true;
+        var alias = Aliases().FirstOrDefault(a => a.ProfileId.Equals(id.ToString(), StringComparison.OrdinalIgnoreCase));
+        if (alias != null)
         {
-            "codex" => "Codex CLI", "agy" => "AGY CLI", "claude" => "Claude Code", _ => p.Endpoint
-        };
-        var efforts = p.Kind == "codex"
-            ? AiAssist.Models().FirstOrDefault(m => m.Id == p.Model)?.Efforts ?? ["low"]
-            : new[] { "default" };
-        return new(Prefix + p.Id, $"{p.Name} · {p.Model} · {provider}", efforts);
+            var conn = FindConnection(alias.ConnectionId);
+            return conn == null || IsCli(conn.Kind) || conn.Kind == "custom-cli";
+        }
+        var profile = Profiles().Find(p => p.Id == id);
+        return profile == null || IsCli(profile.Kind);
     }
 
     // Never accept executable paths, switches or shell fragments from the browser.
@@ -46,34 +42,36 @@ sealed partial class AiProviders
         or UnauthorizedAccessException or System.ComponentModel.Win32Exception;
     static string CliHelp(string kind) => $"Check that {kind} is installed, signed in and supports this model on the mail server.";
 
-    static async Task<IResult> CliInfo(string kind, CancellationToken ct)
+    async Task<IResult> CliInfo(string kind, CancellationToken ct)
     {
         if (!IsCli(kind)) return Results.NotFound();
         var exe = Executable(kind);
         if (exe == null) return Results.Ok(new { installed = false });
-        var models = new List<object>();
-        if (kind == "codex")
-            models.AddRange(AiAssist.Models().Select(m => new { id = m.Id, name = m.Name }));
-        else if (kind == "claude")
-            models.AddRange([new { id = "sonnet", name = "Sonnet" }, new { id = "opus", name = "Opus" }, new { id = "haiku", name = "Haiku" }]);
-        else
+        var builtInId = kind switch
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(15));
-            try
+            "codex" => BuiltInCodexId,
+            "agy" => BuiltInAgyId,
+            _ => BuiltInClaudeId
+        };
+        var conn = FindConnection(builtInId) ?? new ConnectionRecord(builtInId, kind, DefaultConnectionName(kind, ""), "", null, true, false, 1, [], BuiltIn: true);
+        var cat = await DiscoverAsync(conn with { Enabled = true }, ct);
+        if (cat.Status is "error" or "offline" && cat.Entries.Length == 0)
+            return Results.Ok(new { installed = true, warning = cat.StatusMessage ?? CliHelp(kind) });
+
+        var models = new List<object>();
+        foreach (var entry in cat.Entries)
+        {
+            if (entry.EffortWireIds.Count > 1)
             {
-                var output = await Run(new(Guid.Empty, kind, exe, ["models"]), "", limit.Token);
-                foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
-                {
-                    var parts = line.Split('\t', 2);
-                    if (parts.Length == 2 && ValidCliModel(parts[0]))
-                        models.Add(new { id = parts[0], name = parts[1] });
-                }
+                foreach (var kv in entry.EffortWireIds)
+                    models.Add(new { id = kv.Value, name = $"{entry.DisplayName} ({kv.Key})" });
             }
-            catch (Exception ex) when (CliFailure(ex) || ex is OperationCanceledException)
-            { return Results.Ok(new { installed = true, warning = CliHelp(kind) }); }
+            else
+            {
+                models.Add(new { id = entry.DefaultWireId, name = entry.DisplayName });
+            }
         }
-        return Results.Ok(new { installed = true, models });
+        return Results.Ok(new { installed = true, models, warning = cat.StatusMessage });
     }
 
     static string Unfence(string text)
@@ -85,23 +83,22 @@ sealed partial class AiProviders
         return text;
     }
 
-    static async Task<string> RunProvider(Profile profile, string input, CancellationToken ct)
+    static async Task<string> RunProvider(string kind, string modelId, string displayName, string input, CancellationToken ct)
     {
-        var kind = profile.Kind;
-        if (kind is not ("claude" or "agy") || !ValidCliModel(profile.Model)) throw new InvalidOperationException();
+        if (kind is not ("claude" or "agy") || !ValidCliModel(modelId)) throw new InvalidOperationException();
         var exe = Executable(kind) ?? throw new IOException();
         const string settings = """{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}""";
         string[] args = kind == "agy"
-            ? ["--model", profile.Model, "--settings", settings, "--disable-slash-commands",
+            ? ["--model", modelId, "--settings", settings, "--disable-slash-commands",
                "--input-format", "stream-json", "--output-format", "stream-json", "--print", ""]
-            : ["--model", profile.Model, "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+            : ["--model", modelId, "--no-session-persistence", "--tools", "", "--strict-mcp-config",
                "--setting-sources", "", "--disable-slash-commands", "--print"];
         if (kind == "agy")
             input = JsonSerializer.Serialize(new { @event = "user", message = new { role = "user", content = input } }) + "\n";
         var dir = Directory.CreateTempSubdirectory("litemail-cli-");
         try
         {
-            var output = await Run(new(profile.Id, profile.Name, exe, args), input, ct, dir.FullName);
+            var output = await Run(new(Guid.Empty, displayName, exe, args), input, ct, dir.FullName);
             if (kind == "agy")
             {
                 using var doc = JsonDocument.Parse(output.Trim().Split('\n').Last());

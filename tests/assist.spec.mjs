@@ -1,5 +1,61 @@
 import { test, expect } from '@playwright/test'
 
+function buildCatalog() {
+  return {
+    connections: [
+      {
+        id: 'builtin-codex',
+        kind: 'codex',
+        name: 'Codex CLI',
+        endpoint: '',
+        hasKey: false,
+        enabled: true,
+        dismissed: false,
+        builtIn: true,
+        readOnly: false,
+        needsRepair: false,
+        revision: 1,
+        manualModels: [],
+        status: 'ready',
+        statusMessage: null,
+        modelCount: 2,
+        stale: false,
+        refreshedAt: Date.now(),
+        discoverySupported: true,
+      },
+    ],
+    entries: [
+      {
+        connectionId: 'builtin-codex',
+        familyId: 'gpt-6.1-terra',
+        displayName: 'GPT-6.1 Terra',
+        searchAliases: ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+        efforts: ['low', 'medium'],
+        effortWireIds: { low: 'gpt-6.1-terra', medium: 'gpt-6.1-terra' },
+        defaultWireId: 'gpt-6.1-terra',
+        chatEligible: true,
+        composerEligible: true,
+        availability: 'available',
+        source: 'discovered',
+      },
+      {
+        connectionId: 'builtin-codex',
+        familyId: 'test',
+        displayName: 'Test model',
+        searchAliases: ['test', 'Test model'],
+        efforts: ['high', 'medium'],
+        effortWireIds: { high: 'test', medium: 'test' },
+        defaultWireId: 'test',
+        chatEligible: true,
+        composerEligible: true,
+        availability: 'available',
+        source: 'discovered',
+      },
+    ],
+    aliases: [],
+  }
+}
+
 test('AI edits all fields as one undoable change', async ({ page }) => {
   const accounts = ['one', 'two'].map((id) => ({
     id,
@@ -35,6 +91,7 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
     },
     { id: 'pending', subject: 'Waiting', state: 'queued', account: 'one' },
   ]
+  const catalog = buildCatalog()
   await page.route('**/health', (r) => r.fulfill({ json: { mode: 'service' } }))
   await page.route('**/api/v1/**', (r) => {
     const path = new URL(r.request().url()).pathname.slice(8)
@@ -52,13 +109,15 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
     if (path === 'ai/edit')
       selection = Object.fromEntries(new URL(r.request().url()).searchParams)
     const data = {
+      'ai/catalog': catalog,
+      'ai/catalog/refresh': catalog,
       'ai/models': [
         {
           id: 'gpt-6.1-terra',
           name: 'GPT-6.1 Terra',
           efforts: ['low', 'medium'],
         },
-        { id: 'test', name: 'Test model', efforts: ['high'] },
+        { id: 'test', name: 'Test model', efforts: ['high', 'medium'] },
       ],
       accounts,
       contacts: {},
@@ -112,17 +171,25 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
   await expect(prompt).toHaveValue('Line one\n')
   await compose.getByTitle('Expand prompt').click()
   await expect(prompt).toHaveAttribute('rows', '12')
-  await compose.getByTitle('AI Assist settings').click()
-  await compose.getByLabel('Default reasoning effort').selectOption('medium')
-  await compose.getByText('Save defaults').click()
+
+  // Open grouped model picker inside composer pop-out window.
+  await compose.getByRole('button', { name: /Model: GPT-6.1 Terra/ }).click()
+  const menu = compose.getByRole('dialog', { name: 'Choose AI model' })
+  await expect(menu).toBeVisible()
+  await compose.screenshot({ path: 'test-results/ai-composer-picker.png' })
+  await menu.getByRole('option', { name: 'Test model' }).click()
   const effort = compose.getByLabel('Reasoning effort', { exact: true })
-  await expect(effort).toHaveValue('medium')
-  await compose.getByLabel('Model', { exact: true }).selectOption('test')
-  await expect(effort).toHaveValue('high')
+  await effort.selectOption('high')
+
   await prompt.fill('Use a@example.test, b@example.test, c@example.test')
   await prompt.press('Control+Enter')
   await expect(editor.locator('b')).toHaveText('Hello')
-  expect(selection).toEqual({ model: 'test', effort: 'high' })
+  expect(selection).toEqual({
+    connectionId: 'builtin-codex',
+    familyId: 'test',
+    connectionRevision: '1',
+    effort: 'high',
+  })
   await expect(editor.locator('script')).toHaveCount(0)
   await expect(subject).toHaveValue('Updated')
   await expect(from).toHaveValue('1')
@@ -132,17 +199,13 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
   await expect(compose.getByRole('status')).toContainText('2,450 tokens')
   const usageButton = compose.getByRole('button', { name: /2,450 tokens/ })
   await usageButton.click()
-  const defaults = compose.getByLabel('Default reasoning effort')
-  await defaults.selectOption('low')
-  await compose
-    .getByRole('button', { name: 'Close AI Assist settings' })
-    .click()
+  await expect(compose.getByLabel('Include conversation in replies')).toBeChecked()
+  await compose.getByLabel('Include conversation in replies').uncheck()
+  await compose.getByRole('button', { name: 'Close AI Assist settings' }).click()
   await expect(prompt).toHaveCount(0)
   await usageButton.click()
-  await expect(defaults).toHaveValue('medium')
-  await compose
-    .getByRole('button', { name: 'Close AI Assist settings' })
-    .click()
+  await expect(compose.getByLabel('Include conversation in replies')).toBeChecked()
+  await compose.getByRole('button', { name: 'Close AI Assist settings' }).click()
   await editor.focus()
   await expect(compose.locator('.ai-last')).toHaveAttribute(
     'title',
@@ -273,9 +336,7 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
     'aria-selected',
     'true',
   )
-  await expect(page.getByLabel('Default reasoning effort')).toHaveValue(
-    'medium',
-  )
+  await mailbox.getByText('Usage', { exact: true }).click()
   const usage = page.getByLabel('AI Assist usage')
   await expect(usage).toContainText('4,900 tokens')
   await expect(usage).toContainText('5,020 tokens')
@@ -320,6 +381,7 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
     status: 'Ready',
     unread: 0,
   }
+  const catalog = buildCatalog()
   await page.route('**/health', (r) => r.fulfill({ json: { mode: 'service' } }))
   await page.route('**/api/v1/**', async (r) => {
     const url = new URL(r.request().url())
@@ -344,6 +406,8 @@ test('AI retrieves progressively, confirms web and recipients, and stops pending
       })
     }
     const data = {
+      'ai/catalog': catalog,
+      'ai/catalog/refresh': catalog,
       'ai/models': [],
       accounts: [account],
       contacts: {

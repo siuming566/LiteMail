@@ -16,7 +16,7 @@ Ask a question or request a draft edit in the same box. Answers appear below the
 
 In service mode, use **Ctrl+K** in the composer. Enter inserts a new line and **Ctrl+Enter** applies the instruction. Escape cancels. Ctrl+Z reverses a completed AI edit across all six fields and Ctrl+Y reapplies it. Check recipients and content before sending.
 
-Use **Settings → AI Assist** or the gear beside the prompt to save model, effort and conversation defaults locally. The composer dropdowns override them for the open draft. The expand button switches between five and twelve lines and remembers your choice. Codex models and effort levels come from the service user's Codex cache. [Other AI profiles](#other-ai-providers) also appear in the model picker. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
+Use **Settings → AI Assist** to manage your **Providers** and preferences. Connect each provider once — no model or effort selector lives in provider setup. Choose the model and effort directly where you work in mailbox AI chat or the composer; LiteMail remembers each surface's choice and recent models automatically when **Remember last model and effort** is enabled. The expand button switches between five and twelve lines and remembers your choice. Codex models and effort levels come from the service user's Codex cache. [Other AI providers](#other-ai-providers) appear in the same grouped model menu. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
 
 Install Codex CLI and sign in with `codex login` as the user running the mail service. The service runs `codex exec` on that machine. Set `LITEMAIL_CODEX` to the native executable path if needed. The stock Docker image does not include Codex.
 
@@ -172,19 +172,17 @@ If consent is revoked, select the account and choose **Reconnect Microsoft** wit
 
 ### Other AI providers
 
-In **Settings → AI Assist**, open **Manage AI provider profiles** to save named profiles. Choose the profile in the model picker for a draft or save it as your default. **Test saved profile** sends a synthetic prompt. It can consume provider quota. Composer requests can include body text, addresses, Bcc, retrieved contacts, mail excerpts and optional conversation history. Select the intended destination and review the history setting before submitting.
+In **Settings → AI Assist → Providers**, click **+ Add provider** to add an HTTP connection or enable a detected local CLI. Configure each connection once, then choose models from the grouped picker in mailbox chat or the composer. **Test connection** checks reachability or model discovery without running a model prompt. **Refresh models** updates all enabled providers in parallel without blocking the rest of Settings.
 
-- **OpenAI-compatible API** uses the Chat Completions endpoint. Enter the API base URL through the version segment, such as `https://api.openai.com/v1`, the provider's model ID and a key if required.
-- **Ollama** uses the native chat endpoint. Enter the server origin, such as `http://localhost:11434`, and an installed model tag. Localhost refers to the mail service host or container.
-- Remote origins require HTTPS. Loopback endpoints may use HTTP. API keys are encrypted with a separate Data Protection purpose and are never returned to the browser. Changing the endpoint or provider clears the saved key unless you enter a replacement.
-- Built-in Codex keeps its existing model picker, reasoning effort settings and usage counters. External profiles use their provider's default reasoning settings. Usage counters currently cover Codex.
+- **OpenAI-compatible API** uses the Chat Completions endpoint. Enter the API base URL through the version segment (for example `https://api.openai.com/v1`) and an optional API key. LiteMail discovers chat models from `GET /models`. If an endpoint does not list models, use **Enter model ID…** under that provider in the model picker.
+- **Ollama** uses the native API. Enter the server origin (such as `http://localhost:11434`). LiteMail discovers installed tags from `GET /api/tags` and supports multiple separate Ollama servers. Models are never pulled automatically.
+- Remote origins require HTTPS. Loopback endpoints may use HTTP. API keys are encrypted with a separate Data Protection purpose and are never returned to the browser. Editing an unrelated field keeps the saved key; changing the provider type or URL never forwards the previous key. Use the explicit Keep / Replace / Clear options when editing.
+- **Claude API (Anthropic)** uses the Messages API and discovers models from `GET /models`. Enter the base URL through `/v1` and your Anthropic API key.
+- **Codex CLI** uses the existing server login and model cache as a single built-in connection.
+- **Antigravity CLI (agy)** parses the models available to your signed-in AGY account via `agy models` (including Claude when offered) and groups effort variants (Low, Medium, High, Extra High) under each model family while dispatching the exact advertised variant ID. Sign in with `agy login`. AGY may keep its own session history even if LiteMail history is off.
+- **Claude Code CLI** uses the standalone Claude executable and its login, exposing Sonnet, Opus and Haiku aliases. This is separate from Claude through AGY and the Anthropic API.
 
-- **Claude API (Anthropic)** uses the Messages API. Enter the base URL through `/v1`, your Claude model ID and Anthropic API key.
-- **Codex CLI** uses the existing server login and model cache. You can choose models directly in **Default model** or save a named shortcut.
-- **Antigravity CLI (agy)** loads the models available to your signed-in AGY account, including Claude if offered. Sign in with `agy login`. AGY may keep its own session history even if LiteMail history is off.
-- **Claude Code CLI** uses the standalone Claude executable and its login. Choose Sonnet, Opus or Haiku. This is separate from Claude through AGY and the Anthropic API.
-
-Install the CLI on the mail server, sign in as the service user and restart the service after PATH changes. Select **Provider**, **CLI model**, enter a name and choose **Save profile**. Use **Test saved profile** to verify access. Detection alone does not confirm sign-in. CLI profiles use the credentials of the mail service user. Only grant access to trusted users. Web search still requires Codex.
+Removing a connection only removes its LiteMail configuration — it never uninstalls a CLI, signs out, deletes models, or erases chat history. Disabling or removing an auto-discovered CLI is remembered across restarts. If a previously selected provider or effort variant becomes unavailable, LiteMail keeps that choice visible and prompts you to reconnect, retry, or switch instead of silently submitting mail elsewhere. Web search still requires Codex.
 
 #### Custom local CLI profiles
 

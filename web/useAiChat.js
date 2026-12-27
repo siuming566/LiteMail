@@ -154,7 +154,15 @@ export function useAiChat({ service, persistHistory, onUiAction, onRunning }) {
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const submit = useCallback(
-    async ({ instruction, model, effort, context }) => {
+    async ({
+      instruction,
+      model,
+      effort,
+      connectionId,
+      familyId,
+      connectionRevision,
+      context,
+    }) => {
       const text = instruction.trim()
       if (!text || running || !service) return false
       setError('')
@@ -175,8 +183,11 @@ export function useAiChat({ service, persistHistory, onUiAction, onRunning }) {
           body: {
             conversationId,
             instruction: text,
-            model: model || '',
-            effort: effort || 'low',
+            model: model || undefined,
+            connectionId: connectionId || undefined,
+            familyId: familyId || undefined,
+            connectionRevision: connectionRevision || undefined,
+            effort: effort || '',
             persistHistory,
             ...context,
             localTime: new Date().toISOString(),

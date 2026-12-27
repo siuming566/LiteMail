@@ -243,3 +243,90 @@ restart.SaveAccount(restored with { Microsoft = new MicrosoftLogin(restart, "ms"
 try { restored.Microsoft.Rotate(grant.Cache); throw new Exception("Stale write accepted"); }
 catch (OperationCanceledException) { }
 Console.WriteLine("Microsoft PKCE, protected restart, token renewal, revocation and reconnect passed");
+
+// Unified AI provider migration: consolidation, distinct keys/endpoints, undecryptable row, rollback, idempotency.
+{
+    var migRoot = Directory.CreateTempSubdirectory("ai-mig-").FullName;
+    Directory.CreateDirectory(Path.Combine(migRoot, "database"));
+    var aiProtector = new EphemeralDataProtectionProvider().CreateProtector("AiProfiles.v1");
+    using var migStore = new Store(migRoot, protector);
+    migStore.Initialize();
+    var pCodex1 = Guid.NewGuid().ToString();
+    var pCodex2 = Guid.NewGuid().ToString();
+    var pAgyLow = Guid.NewGuid().ToString();
+    var pAgyHigh = Guid.NewGuid().ToString();
+    var pOllama1 = Guid.NewGuid().ToString();
+    var pOllama2 = Guid.NewGuid().ToString();
+    var pOpenAiA1 = Guid.NewGuid().ToString();
+    var pOpenAiA2 = Guid.NewGuid().ToString();
+    var pOpenAiB = Guid.NewGuid().ToString();
+    var pBroken = Guid.NewGuid().ToString();
+    var keyA = aiProtector.Protect("secret-a");
+    var keyB = aiProtector.Protect("secret-b");
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Codex One','codex','','gpt-6.1-terra',NULL)", pCodex1);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Codex Two','codex','','gpt-6-luna',NULL)", pCodex2);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Neon Low','agy','','gemini-4-neon-low',NULL)", pAgyLow);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Neon High','agy','','gemini-4-neon-high',NULL)", pAgyHigh);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Local Ollama','ollama','http://localhost:11434','qwen3:8b',NULL)", pOllama1);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Office Ollama','ollama','http://127.0.0.1:11435/','llama3.2:latest',NULL)", pOllama2);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'API A1','compatible','https://api.example.test/v1/','model-1',@1)", pOpenAiA1, keyA);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'API A2','compatible','https://api.example.test/v1','model-2',@1)", pOpenAiA2, keyA);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'API B','compatible','https://api.example.test/v1','model-1',@1)", pOpenAiB, keyB);
+    migStore.Exec("INSERT INTO ai_profiles VALUES(@0,'Broken Key','compatible','https://broken.example.test/v1','model-x','not-valid-protected-data')", pBroken);
+
+    // Simulate failed migration -> must roll back completely.
+    var providers = new AiProviders(migStore, aiProtector, Path.Combine(migRoot, "config"));
+    // First clear marker and rows to test explicit rollback hook.
+    migStore.Exec("DELETE FROM ai_connections; DELETE FROM ai_profile_aliases; DELETE FROM ai_meta;");
+    try
+    {
+        providers.MigrateLegacyProfilesIfNeeded(() => throw new InvalidOperationException("simulated failure"));
+        throw new Exception("Expected simulated failure");
+    }
+    catch (InvalidOperationException) { }
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections") == 0);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_profile_aliases") == 0);
+    Check(migStore.Value("SELECT value FROM ai_meta WHERE key='providers_migration_v1'") == null);
+
+    // Run real migration twice (idempotent).
+    providers.MigrateLegacyProfilesIfNeeded();
+    providers.MigrateLegacyProfilesIfNeeded();
+    Check(migStore.Value("SELECT value FROM ai_meta WHERE key='providers_migration_v1'") as string == "1");
+    // Expected connections: builtin-codex, builtin-agy, 2 ollama, 1 API-A (merged A1+A2), 1 API-B (separate key), 1 broken (isolated).
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections") == 7);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections WHERE id='builtin-codex'") == 1);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections WHERE id='builtin-agy'") == 1);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections WHERE kind='ollama'") == 2);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections WHERE kind='compatible' AND endpoint='https://api.example.test/v1'") == 2);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_connections WHERE kind='compatible' AND enabled=0") == 1);
+    Check((long)migStore.Value("SELECT count(*) FROM ai_profile_aliases") == 10);
+    // AGY aliases preserve exact family and effort.
+    Check((string)migStore.Value("SELECT family_id FROM ai_profile_aliases WHERE profile_id=@0", pAgyHigh) == "gemini-4-neon");
+    Check((string)migStore.Value("SELECT effort FROM ai_profile_aliases WHERE profile_id=@0", pAgyHigh) == "high");
+    // Legacy ai_profiles table stays untouched for rollback.
+    Check((long)migStore.Value("SELECT count(*) FROM ai_profiles") == 10);
+    // Verify AGY grouping helper preserves non-effort variants.
+    var grouped = AiProviders.GroupAgyModels("builtin-agy", [
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+        ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+        ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+        ("claude-sonnet-4-thinking", "Claude Sonnet 4 Thinking"),
+        ("gemini-2.5-pro", "Gemini 2.5 Pro")
+    ]);
+    Check(grouped.Length == 3);
+    var neon = grouped.Single(g => g.FamilyId == "gemini-4-neon");
+    Check(neon.DisplayName == "Gemini 4 Neon");
+    Check(neon.Efforts.SequenceEqual(["low", "medium", "high", "xhigh"]));
+    Check(neon.EffortWireIds["high"] == "gemini-4-neon-high");
+    Check(grouped.Any(g => g.FamilyId == "claude-sonnet-4-thinking" && g.Efforts.Length == 0));
+    Check(grouped.Any(g => g.FamilyId == "gemini-2.5-pro" && g.Efforts.Length == 0));
+    // Re-opening store must preserve everything without duplicating rows.
+    using var migRestart = new Store(migRoot, protector);
+    migRestart.Initialize();
+    _ = new AiProviders(migRestart, aiProtector, Path.Combine(migRoot, "config"));
+    Check((long)migRestart.Value("SELECT count(*) FROM ai_connections") == 7);
+    Check((long)migRestart.Value("SELECT count(*) FROM ai_profile_aliases") == 10);
+    try { Directory.Delete(migRoot, true); } catch { }
+    Console.WriteLine("AI provider migration, rollback, consolidation, key isolation and AGY grouping passed");
+}

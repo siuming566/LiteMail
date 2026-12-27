@@ -22,9 +22,10 @@ export default function Settings({
   test,
   dark,
   toggleTheme,
+  initialTab = 0,
 }) {
   const dialog = useRef()
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState(initialTab)
   const [section, setSection] = useState('account')
   const [step, setStep] = useState(
     !test && !model.records.some((r) => r.configured !== false)
@@ -32,7 +33,7 @@ export default function Settings({
       : '',
   )
   const [connected, setConnected] = useState(null)
-  const [loadedAi, loadAi] = useState(false)
+  const [loadedAi, loadAi] = useState(initialTab === 2)
   function activate(index) {
     if (index === 2) loadAi(true)
     setTab(index)
