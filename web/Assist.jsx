@@ -320,7 +320,11 @@ export function useAssist({
       if (controller.signal.aborted || finishing.current) return
       setLastRequest({
         usage: result?.usage,
-        model: models.find((m) => m.id === model)?.name || 'Codex default',
+        model:
+          models.find((m) => m.id === model)?.name ||
+          (model.startsWith('profile:')
+            ? 'Unavailable profile'
+            : 'Codex default'),
         effort,
       })
       if (edit.current !== version)
@@ -403,7 +407,11 @@ export function useAssist({
               autoFocus
               name="instruction"
               aria-label="AI instruction"
-              placeholder="Ask Codex to edit this draft…"
+              placeholder={
+                model.startsWith('profile:')
+                  ? 'Ask the selected provider to edit this draft…'
+                  : 'Ask Codex to edit this draft…'
+              }
               readOnly={working}
             />
             <button

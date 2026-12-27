@@ -149,3 +149,29 @@ Use the local Windows service or desktop app. Sign-in opens the default browser 
 If consent is revoked, select the account and choose **Reconnect Microsoft** with the same identity. Saving sync preferences keeps the protected token cache. Disconnecting pauses work and retains credentials. To revoke access, remove consent in Microsoft account or organization settings.
 
 **Check IMAP access** means the IMAP login was rejected. For personal accounts, [enable IMAP in Outlook.com](https://support.microsoft.com/en-us/outlook/pop-imap-and-smtp-settings-for-outlook-com). For work accounts, check mailbox policy with the administrator. **Check SMTP AUTH** means outgoing authentication was rejected. Ask the administrator to check [SMTP AUTH policy](https://learn.microsoft.com/en-us/Exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission). SMTP is first used when a message is queued. Pending mail may send automatically once access is restored. LiteMail uses IMAP and SMTP with OAuth and has no Graph fallback.
+
+### Other AI providers
+
+In **Settings → AI Assist**, open **Manage AI provider profiles** to save named profiles. Choose the profile in the model picker for a draft or save it as your default. **Test saved profile** sends a synthetic prompt. It can consume provider quota. Composer requests can include body text, addresses, Bcc, matching contacts and optional conversation history. Select the intended destination and review the history setting before submitting.
+
+- **OpenAI-compatible API** uses the Chat Completions endpoint. Enter the API base URL through the version segment, such as `https://api.openai.com/v1`, the provider's model ID and a key if required.
+- **Ollama** uses the native chat endpoint. Enter the server origin, such as `http://localhost:11434`, and an installed model tag. Localhost refers to the mail service host or container.
+- Remote origins require HTTPS. Loopback endpoints may use HTTP. API keys are encrypted with a separate Data Protection purpose and are never returned to the browser. Changing the endpoint or provider clears the saved key unless you enter a replacement.
+- Built-in Codex keeps its existing model picker, reasoning effort settings and usage counters. External profiles use their provider's default reasoning settings. Usage counters currently cover Codex.
+
+#### Local CLI profiles
+
+On the machine running the LiteMail service, create `config/ai-cli.json` in the data directory. Use a unique GUID for each profile and an absolute executable path. On Windows, use an executable such as a trusted Node or Python interpreter with your adapter as a fixed argument. The adapter reads the full prompt from stdin and writes one JSON edit object to stdout. Send diagnostics to stderr. Profiles appear in the model picker when reopened.
+
+~~~json
+[
+  {
+    "id": "b9d19365-1949-4a2c-af03-10a629669755",
+    "name": "Local assistant",
+    "executable": "C:/Tools/node.exe",
+    "arguments": ["C:/Tools/litemail-ai-adapter.cjs"]
+  }
+]
+~~~
+
+The CLI runs with the mail service user's privileges and uses its own login and configuration. Use only executables and adapters you trust. Disable tools and shell access in the selected CLI where supported. LiteMail passes the prompt through stdin and starts the configured executable directly. Adapters for other CLI output formats belong in the local configuration.

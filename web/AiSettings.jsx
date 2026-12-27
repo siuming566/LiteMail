@@ -1,3 +1,4 @@
+import AiProfiles from './AiProfiles'
 import React, { useEffect, useRef, useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
 
@@ -13,7 +14,7 @@ export function defaults() {
   return { model: 'gpt-6.1-terra', effort: 'low', include: true }
 }
 
-export function useModels(service, enabled) {
+export function useModels(service, enabled, revision = 0) {
   const [models, setModels] = useState(null)
   useEffect(() => {
     if (!enabled) return
@@ -28,12 +29,16 @@ export function useModels(service, enabled) {
         if (!controller.signal.aborted) setModels([])
       })
     return () => controller.abort()
-  }, [service, enabled])
+  }, [service, enabled, revision])
   return models
 }
 
 export function resolveOptions(models, options) {
-  const model = models?.find((m) => m.id === options.model) ?? fallback
+  const model =
+    models?.find((m) => m.id === options.model) ??
+    (options.model?.startsWith('profile:')
+      ? { id: options.model, efforts: ['default'] }
+      : fallback)
   return {
     model: model.id,
     effort: model.efforts.includes(options.effort)
@@ -52,6 +57,12 @@ export function ModelFields({
   const choices = [fallback, ...(models || [])]
   const current = resolveOptions(models, value)
   const selected = choices.find((m) => m.id === current.model)
+  if (!selected)
+    choices.push({
+      id: current.model,
+      name: 'Unavailable profile',
+      efforts: ['default'],
+    })
   const prefix = defaultsMode ? 'Default ' : ''
   return (
     <>
@@ -82,7 +93,7 @@ export function ModelFields({
           disabled={disabled || !models}
           onChange={(e) => onChange({ ...current, effort: e.target.value })}
         >
-          {selected.efforts.map((level) => (
+          {(selected?.efforts || ['default']).map((level) => (
             <option value={level} key={level}>
               {level === 'xhigh'
                 ? 'Extra high'
@@ -234,7 +245,8 @@ export function AiSettings({ service, close }) {
 
 export function AiForm({ service, close }) {
   const [value, setValue] = useState(defaults)
-  const models = useModels(service, true)
+  const [revision, refresh] = useState(0)
+  const models = useModels(service, true, revision)
   function save(e) {
     e.preventDefault()
     const next = resolveOptions(models, value)
@@ -242,41 +254,46 @@ export function AiForm({ service, close }) {
     close(next)
   }
   return (
-    <form onSubmit={save}>
-      <div>Provider · Local Codex CLI</div>
-      <ModelFields
-        models={models}
-        value={value}
-        onChange={setValue}
-        defaultsMode
+    <>
+      <AiProfiles
+        service={service}
+        changed={() => refresh((value) => value + 1)}
       />
-      <small>Override either setting in the composer for one draft.</small>
-      <label>
-        <input
-          type="checkbox"
-          checked={value.include}
-          onChange={(e) => setValue({ ...value, include: e.target.checked })}
-        />{' '}
-        Include conversation by default
-      </label>
-      <small>
-        Codex receives draft fields including Bcc, matching contacts and any
-        included conversation. Processing may use the cloud.
-      </small>
-      <UsageSummary service={service} />
-      <small>
-        Enter for a new line · Ctrl+Enter to apply
-        <br />
-        Ctrl+Z to undo the entire edit
-      </small>
-      <div className="ai-actions">
-        <button type="button" onClick={() => close()}>
-          Cancel
-        </button>
-        <button className="ai-primary" disabled={!models}>
-          Save defaults
-        </button>
-      </div>
-    </form>
+      <form onSubmit={save}>
+        <ModelFields
+          models={models}
+          value={value}
+          onChange={setValue}
+          defaultsMode
+        />
+        <small>Override either setting in the composer for one draft.</small>
+        <label>
+          <input
+            type="checkbox"
+            checked={value.include}
+            onChange={(e) => setValue({ ...value, include: e.target.checked })}
+          />{' '}
+          Include conversation by default
+        </label>
+        <small>
+          The selected provider receives draft fields including Bcc, matching
+          contacts and any included conversation.
+        </small>
+        <UsageSummary service={service} />
+        <small>
+          Enter for a new line · Ctrl+Enter to apply
+          <br />
+          Ctrl+Z to undo the entire edit
+        </small>
+        <div className="ai-actions">
+          <button type="button" onClick={() => close()}>
+            Cancel
+          </button>
+          <button className="ai-primary" disabled={!models}>
+            Save defaults
+          </button>
+        </div>
+      </form>
+    </>
   )
 }

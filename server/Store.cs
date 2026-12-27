@@ -36,6 +36,8 @@ sealed partial class Store(string root, IDataProtector protector) : IDisposable
             """));
         Exec("""
             CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY REFERENCES accounts(id), payload TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ai_profiles(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
+                endpoint TEXT NOT NULL, model TEXT NOT NULL, secret TEXT);
             CREATE TABLE IF NOT EXISTS ai_usage(day TEXT, model TEXT, requests INTEGER,
                 input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER, PRIMARY KEY(day,model));
             UPDATE drafts SET state='uncertain' WHERE state='submitting';

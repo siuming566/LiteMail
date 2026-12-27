@@ -163,9 +163,10 @@ if (mode == "service")
         });
     }
     app.Services.GetRequiredService<Mailbox>().Map(app.MapGroup("/api/v1"), presets);
-    app.MapGet("/api/v1/ai/models", () => Results.Ok(AiAssist.Models()));
+    new AiProviders(store, app.Services.GetRequiredService<IDataProtectionProvider>()
+        .CreateProtector("AiProfiles.v1"), Path.Combine(data, "config")).Map(app);
     app.MapGet("/api/v1/ai/usage", () => Results.Ok(AiAssist.Totals(store)));
-    app.MapPost("/api/v1/ai/edit", AiAssist.Edit);
+
     if (builder.Configuration["LITEMAIL_PARENT_PID"] is { } pid)
     {
         using var parent = System.Diagnostics.Process.GetProcessById(int.Parse(pid));
