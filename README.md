@@ -1,67 +1,73 @@
 # LiteMail
 
-**Ask your inbox a question. Turn the answer into a draft. Put repeat work on a schedule.**
+LiteMail is a free, open-source email client for Windows and the web. It brings multiple accounts into a single inbox, supports offline access to cached messages, and includes optional AI tools for searching, drafting replies, and organizing mail.
 
-LiteMail is a free, open-source email client for Windows and the browser. Search across accounts, read cached mail offline and choose your own AI provider. Run a local model with Ollama, connect a hosted model or use email without AI.
+You can run AI models locally with Ollama or connect to a hosted provider. All standard email features work without an AI account.
 
 [![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.3.0/LiteMail-0.3.0-win-x64.zip)
 
-[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.3.0) · [Try the demo](#try-it-without-an-account) · [Connect your mail](#connect-your-mail) · [MIT license](LICENSE)
+[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.3.0) · [Getting started](#getting-started) · [User guide](docs/guide.md) · [MIT license](LICENSE)
 
-> What did we agree on for Q4? Draft a reply confirming Thursday.
+## AI Assist
 
-![LiteMail showing a budget email beside AI Assist, with a summary, a link to the source and an unsent reply](docs/screenshots/ai-chat.png)
+AI Assist opens alongside the message you’re reading. It can find related conversations, summarize decisions, and prepare a reply. Links to the original messages let you verify the details before sending.
 
-## From a question to a reply
+In the example below, AI Assist identifies the agreed budget and the proposed meeting time, then prepares a draft for review.
 
-Open **AI** beside your inbox. Ask LiteMail to find a conversation, summarize a decision or prepare a reply. Follow the source link to check the details, then open the draft to edit and send it yourself.
+![AI Assist beside a budget discussion, with links to the original message and a draft reply](docs/screenshots/ai-chat.png)
 
-Already writing? Use **AI Assist** in the composer to shorten a long reply, adjust the tone or translate a passage. Chat and the composer can use different models.
+The message editor also includes tools for shortening a draft, adjusting its tone, and translating text. You can select different models for chat, writing, and automation.
 
-## Write your rules in plain English
+## Mail automation
 
-Go to **Favourites → AI Activity → Rules** in service mode. Select the accounts and model, then write one instruction per line.
+In **Favourites → AI Activity → Rules**, you can describe how LiteMail should handle incoming mail and scheduled tasks. Select the accounts and model, then enter one instruction per line.
 
 ```text
 Flag GitHub comments that need my attention.
-Move promotional emails into Ad.
-Every weekday at 09:00, summarize my unread work mail.
-Archive Inbox messages older than a year into yearXXXX folders.
+Move promotional emails to the Promotions folder.
+Summarize unread work email every weekday at 09:00.
+Archive Inbox messages older than one year into folders by year.
 ```
 
-**Save** to see how LiteMail understood each instruction. **Test** previews a sample without changing mail. Review the permissions before you **Enable** the rules. You can pause them at any time.
+When you save the rules, LiteMail shows how it interpreted each instruction, when it will run, and which permissions it needs. **Test** previews the proposed changes on a sample of messages without modifying your mailbox. Rules remain inactive until you enable them.
 
-![Rules editor showing a GitHub notification rule, its interpretation and the message it would flag](docs/screenshots/ai-rules.png)
+![AI Rules showing how a GitHub notification rule would flag a sample message](docs/screenshots/ai-rules.png)
 
-LiteMail checks your instructions when you save them. A date-based archive can then run without spending AI tokens on each email. Rules run while the mail service is running.
+LiteMail uses the model to interpret rules when you save them. Tasks based on dates or other explicit criteria can then run without a model request for each message. Scheduled tasks require the mail service to be running.
 
-## Get a briefing you can act on
+### Briefings and activity reports
 
-Your morning briefing arrives in **AI Activity**, a local mailbox alongside Inbox and Sent. Open the original messages from the report, flag an item for later or search past briefings. Reports stay out of your mail provider’s folders.
+**AI Activity** is a local mailbox for scheduled briefings, automation summaries, and items that need your review. A morning briefing can group outstanding decisions and link directly to the relevant conversations. You can search and flag reports without adding messages to your email account.
 
-![Morning briefing with links to a calendar fix and a design handoff, alongside previous automation reports](docs/screenshots/ai-activity.png)
+![A morning briefing with links to the original conversations and a list of earlier activity reports](docs/screenshots/ai-activity.png)
 
-*Screenshots show the LiteMail interface with fictional mail and simulated AI responses.*
+*The screenshots above use fictional messages and simulated AI responses.*
 
-## Try it without an account
+## Getting started
 
-**Windows** · [Download the portable ZIP](https://github.com/siuming566/LiteMail/releases/download/v0.3.0/LiteMail-0.3.0-win-x64.zip), extract the entire folder and run this command in PowerShell from the extracted directory. Windows x64 and Microsoft Edge WebView2 are required. The ZIP is unsigned.
+### Windows
+
+[Download LiteMail for Windows x64](https://github.com/siuming566/LiteMail/releases/download/v0.3.0/LiteMail-0.3.0-win-x64.zip) and extract the entire ZIP to a writable folder. The portable application requires Microsoft Edge WebView2. The current release is unsigned.
+
+Open `bin\LiteMail.exe` to connect a mailbox. To explore the interface first, run the following command in PowerShell from the extracted folder.
 
 ```powershell
 .\bin\LiteMail.exe --demo
 ```
 
-**Browser** · With Node.js 24 installed, run these commands from the repository root.
+### Browser demo
+
+With Node.js 24 installed, run the following commands from the repository root.
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open [the local demo](http://127.0.0.1:5173/?demo). Explore five fictional accounts, press **Ctrl+K** to search and drag the dividers to resize the panes. The demo stores changes locally. AI and real mail require the mail service.
+Open the [local demo](http://127.0.0.1:5173/?demo) to explore five fictional accounts. Demo changes stay on your device. Connecting real accounts and using AI features require the mail service.
 
 <details>
-<summary>See the inbox in light and dark themes</summary>
+<summary>Inbox screenshots in light and dark modes</summary>
 
 | Light | Dark |
 | --- | --- |
@@ -69,19 +75,23 @@ Open [the local demo](http://127.0.0.1:5173/?demo). Explore five fictional accou
 
 </details>
 
-## Connect your mail
+### Mail service and accounts
 
-1. Exit the demo. Open [LiteMail for Windows](docs/guide.md#windows) normally or run the service [standalone](docs/guide.md#standalone) or in [Docker](docs/guide.md#docker).
-2. [Add a mailbox](docs/guide.md#mail-service-preview). LiteMail supports Gmail, Google Workspace, Yahoo and custom IMAP/SMTP. [Microsoft 365 and Outlook.com](docs/guide.md#microsoft-365-and-outlookcom) sign-in on Windows requires an Entra application ID.
-3. Optionally open **Settings → AI Assist** to [connect a provider](docs/guide.md#other-ai-providers). Choose an OpenAI-compatible API, Anthropic or Ollama for unattended rules. Supported CLI profiles are available for interactive use. Hosted providers may charge for usage.
+The [Windows application](docs/guide.md#windows) starts the mail service locally. For browser access, you can run the service [as a standalone application](docs/guide.md#standalone) or [in Docker](docs/guide.md#docker).
 
-## What stays local and what gets shared
+LiteMail supports [Gmail, Google Workspace, Yahoo, and custom IMAP/SMTP accounts](docs/guide.md#mail-service-preview). On Windows, [Microsoft 365 and Outlook.com](docs/guide.md#microsoft-365-and-outlookcom) sign-in requires a Microsoft Entra application ID.
 
-- Keep the service on loopback. Cached mail and activity reports are readable on disk. Back up the data directory with LiteMail stopped.
-- Mail searches can reach enabled mail providers. [AI Assist](docs/guide.md#ai-assist) can share message content, drafts, recipients including Bcc, contacts and conversation history with your selected AI provider.
-- Saving rules shares instructions and selected account metadata. Semantic previews and active rules can share message excerpts. Check the destination before granting access.
-- Automation starts disabled. Moving or flagging mail affects the real mailbox. Suspected spam stays in the Inbox for review. Rules cannot send mail or permanently delete messages.
+### AI providers
 
-## Build and contribute
+Open **Settings → AI Assist** to [configure a provider](docs/guide.md#other-ai-providers). Automated rules support Ollama, Anthropic, and OpenAI-compatible APIs. Supported command-line providers are available for interactive use. Hosted providers may charge for usage.
 
-LiteMail uses React, Windows WebView2, ASP.NET Core and SQLite. Start with the [architecture and API](docs/architecture.md), [development and testing guide](CONTRIBUTING.md) or [security policy](SECURITY.md).
+## Privacy and permissions
+
+- **Local storage.** LiteMail stores cached mail and activity reports unencrypted on disk. Keep the service bound to the loopback interface and stop LiteMail before backing up the data directory.
+- **Search and AI Assist.** Searches may reach enabled mail providers. Depending on the task, [AI Assist](docs/guide.md#ai-assist) may send messages, drafts, recipient addresses including Bcc, contacts, and conversation history to the selected AI provider.
+- **Rule processing.** Saving rules sends the instructions and selected account metadata to the model. Previews and active rules that require AI analysis may also send message excerpts.
+- **Mailbox changes.** Automation is disabled by default. Once enabled, rules can flag or move messages in your mail account. Suspected spam stays in the Inbox for review. Rules cannot send email or permanently delete messages.
+
+## Development
+
+LiteMail uses React, Windows WebView2, ASP.NET Core, and SQLite. The [architecture overview](docs/architecture.md) describes the application and its API. See the [contribution guide](CONTRIBUTING.md) for build and test instructions and the [security policy](SECURITY.md) for reporting vulnerabilities.
