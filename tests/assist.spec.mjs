@@ -203,6 +203,45 @@ test('AI edits all fields as one undoable change', async ({ page }) => {
   await prompt.press('Control+Enter')
   await expect(editor).toHaveText('One extra two more three')
   expect(payload.cursor).toBe(3)
+  await subject.focus()
+  await subject.press('Control+k')
+  const question = 'What is the previous nightly build?'
+  result = { answer: 'Build 301', bodyHtml: 'Ignored' }
+  await prompt.fill(question)
+  await prompt.press('Control+Enter')
+  const answer = compose.getByRole('region', { name: 'AI answer' })
+  await expect(answer).toContainText('Build 301')
+  await compose.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => {
+      window.testCopy = text
+    }
+  })
+  await answer.getByText('Copy', { exact: true }).click()
+  await expect(answer.getByText('Copied')).toBeVisible()
+  expect(await compose.evaluate(() => window.testCopy)).toBe('Build 301')
+  expect(payload.cursor).toBeUndefined()
+  await expect(editor).toHaveText('One extra two more three')
+  await answer.getByText('Ask follow-up').click()
+  await expect(prompt).toHaveValue('')
+  await prompt.fill('Which day?')
+  result = { answer: 'December 26 <test>' }
+  await prompt.press('Control+Enter')
+  await expect(answer).toContainText('December 26 <test>')
+  expect(payload.previousExchange).toEqual({ question, answer: 'Build 301' })
+  await answer.getByText('Insert into draft').click()
+  await expect(prompt).toBeHidden()
+  await expect(editor).toHaveText('One extra two more threeDecember 26 <test>')
+  await compose.keyboard.press('Control+z')
+  await expect(editor).toHaveText('One extra two more three')
+  await subject.press('Control+k')
+  result = { insertHtml: ' appended' }
+  await prompt.fill('Append a word')
+  await prompt.press('Control+Enter')
+  await expect(prompt).toBeHidden()
+  await expect(editor).toHaveText('One extra two more three appended')
+  expect(payload.previousExchange).toBeUndefined()
+  await compose.keyboard.press('Control+z')
+  await expect(editor).toHaveText('One extra two more three')
   await editor.press('Home')
   await editor.press('Shift+ArrowRight')
   await compose.getByText('AI Assist', { exact: true }).click()

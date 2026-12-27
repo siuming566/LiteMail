@@ -70,17 +70,18 @@ function validate(result, request, addresses) {
     )
       changes[name] = [...new Set(value)].join(', ')
     else if (
-      (name === 'bodyHtml' ||
-        (name === 'insertHtml' &&
-          request.cursor != null &&
-          request.selection === '')) &&
+      (name === 'bodyHtml' || (name === 'insertHtml' && !request.selection)) &&
       typeof value === 'string' &&
       (!value || clean(value))
     )
       changes[name] = clean(value)
     else
       throw Error(
-        'Could not verify ' + name + '. Check the instruction and addresses.',
+        name === 'insertHtml'
+          ? 'Cannot insert here. Clear the selection or request a replacement.'
+          : 'Could not verify ' +
+              name +
+              '. Check the instruction and addresses.',
       )
   }
   if (!Object.keys(changes).length) throw Error('No changes suggested.')
@@ -174,6 +175,10 @@ export function useAssist({
   const preferences = options ?? defaults()
   const { include, model, effort } = resolveOptions(models, preferences)
   const [scope, setScope] = useState('current')
+  const instructionBox = useRef(null)
+  const [exchange, setExchange] = useState(null)
+  const [followUp, setFollowUp] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [status, progress] = useState('')
   const [approval, prompt] = useState(null)
   const [working, work] = useState(false)
@@ -225,6 +230,8 @@ export function useAssist({
   function close(restore = target.range) {
     tracking.current = false
     stop()
+    setExchange(null)
+    setFollowUp(false)
     open(null)
     const body = editor.current
     if (!body) return
@@ -277,6 +284,7 @@ export function useAssist({
       const before = snapshot(),
         version = edit.current
       const request = context(mail, pending, accounts, instruction, include)
+      if (followUp && exchange) request.previousExchange = exchange
       request.draft.bodyHtml = clean(before.html)
       request.focusedField = target.field
       const range = target.range
@@ -339,6 +347,13 @@ export function useAssist({
       })
       if (edit.current !== version)
         throw Error('Draft changed. Reopen AI Assist to try again.')
+      const answer = result.edit?.answer
+      if (typeof answer === 'string' && answer.trim()) {
+        setExchange({ question: instruction, answer: answer.trim() })
+        setCopied(false)
+        setFollowUp(false)
+        return
+      }
       const { bodyHtml, insertHtml, ...values } = validate(
         result.edit,
         request,
@@ -368,33 +383,7 @@ export function useAssist({
         if (edit.current !== version)
           throw Error('Draft changed. Reopen AI Assist to try again.')
       }
-      const next = { ...pending }
-      for (const field of fields) if (key(field) in values) next[field] = ''
-      let content = bodyHtml ?? before.html
-      if (
-        insertHtml !== undefined ||
-        (bodyHtml !== undefined && request.selection)
-      ) {
-        const fragment = range.createContextualFragment(insertHtml ?? bodyHtml)
-        const last = fragment.lastChild
-        range.deleteContents()
-        range.insertNode(fragment)
-        if (last) range.setStartAfter(last)
-        range.collapse(true)
-        content = editor.current.innerHTML
-      }
-      const after = {
-        values: { ...before.values, ...values },
-        pending: next,
-        bcc: bcc || !!values.bcc,
-        html: content,
-      }
-      apply(after)
-      after.html = editor.current.innerHTML
-      past.current.push({ before, after })
-      if (past.current.length > 20) past.current.shift()
-      future.current = []
-      close(bodyHtml !== undefined && !request.selection ? null : range)
+      commit(before, values, bodyHtml, insertHtml, !!request.selection)
     } catch (err) {
       if (!controller.signal.aborted) fail(err.message)
     } finally {
@@ -402,6 +391,74 @@ export function useAssist({
         active.current = null
         work(false)
       }
+    }
+  }
+  function commit(before, values, bodyHtml, insertHtml, replaceSelection) {
+    const next = { ...pending }
+    for (const field of fields) if (key(field) in values) next[field] = ''
+    const body = editor.current
+    let range = target.range
+    let content = bodyHtml ?? before.html
+    if (
+      insertHtml !== undefined ||
+      (bodyHtml !== undefined && replaceSelection)
+    ) {
+      if (!range) {
+        range = body.ownerDocument.createRange()
+        range.selectNodeContents(body)
+        range.collapse(false)
+      }
+      const fragment = range.createContextualFragment(insertHtml ?? bodyHtml)
+      const last = fragment.lastChild
+      range.deleteContents()
+      range.insertNode(fragment)
+      if (last) range.setStartAfter(last)
+      range.collapse(true)
+      content = body.innerHTML
+    }
+    const after = {
+      values: { ...before.values, ...values },
+      pending: next,
+      bcc: bcc || !!values.bcc,
+      html: content,
+    }
+    apply(after)
+    after.html = body.innerHTML
+    past.current.push({ before, after })
+    if (past.current.length > 20) past.current.shift()
+    future.current = []
+    close(bodyHtml !== undefined && !replaceSelection ? null : range)
+  }
+  function changeOptions(next) {
+    if (next.model !== model) {
+      setExchange(null)
+      setFollowUp(false)
+    }
+    setOptions(next)
+  }
+  function insertAnswer() {
+    const before = snapshot()
+    if (target.range && target.html !== before.html)
+      return fail('Draft changed. Choose an insertion point in the message.')
+    const text = editor.current.ownerDocument.createElement('div')
+    text.textContent = exchange.answer
+    const html = text.innerHTML.replace(/\r?\n/g, '<br>')
+    commit(
+      before,
+      {},
+      undefined,
+      !target.range && before.html ? '<div>' + html + '</div>' : html,
+      false,
+    )
+  }
+  async function copyAnswer() {
+    try {
+      await editor.current.ownerDocument.defaultView.navigator.clipboard.writeText(
+        exchange.answer,
+      )
+      setCopied(true)
+    } catch {
+      fail('Clipboard unavailable. Select the answer and press Ctrl+C.')
     }
   }
   function keyboard(e) {
@@ -440,12 +497,13 @@ export function useAssist({
                 }
               }}
               autoFocus
+              ref={instructionBox}
               name="instruction"
               aria-label="AI instruction"
               placeholder={
-                model.startsWith('profile:')
-                  ? 'Ask the selected provider to edit this draft…'
-                  : 'Ask Codex to edit this draft…'
+                followUp
+                  ? 'Ask about the previous answer…'
+                  : 'Ask a question or describe a draft edit…'
               }
               readOnly={working}
             />
@@ -464,7 +522,7 @@ export function useAssist({
           <ModelFields
             models={models}
             value={preferences}
-            onChange={setOptions}
+            onChange={changeOptions}
             disabled={working}
           />
           {mail.quote && (
@@ -518,6 +576,36 @@ export function useAssist({
               </>
             )}
           </div>
+          {exchange && (
+            <section className="ai-answer" aria-label="AI answer">
+              <div aria-live="polite">{exchange.answer}</div>
+              <div className="ai-actions">
+                <button type="button" disabled={working} onClick={insertAnswer}>
+                  {target.range && !target.range.collapsed
+                    ? 'Replace selection'
+                    : 'Insert into draft'}
+                </button>
+                <button type="button" onClick={copyAnswer}>
+                  {copied ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  disabled={working}
+                  onClick={() => {
+                    setFollowUp(!followUp)
+                    if (
+                      instructionBox.current.value.trim() === exchange.question
+                    )
+                      instructionBox.current.value = ''
+                    instructionBox.current.focus()
+                    fail('')
+                  }}
+                >
+                  {followUp ? 'New question' : 'Ask follow-up'}
+                </button>
+              </div>
+            </section>
+          )}
           {working && (
             <div className="ai-progress" role="status">
               {approval ? (
@@ -548,7 +636,7 @@ export function useAssist({
         <AiSettings
           service={service}
           close={(next) => {
-            if (next) setOptions(next)
+            if (next) changeOptions(next)
             showSettings(false)
           }}
         />

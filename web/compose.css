@@ -413,6 +413,26 @@
   justify-content: flex-end;
   margin-left: auto;
 }
+.ai-answer {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ai-answer > div:first-child {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 23dvh;
+  overflow: auto;
+  line-height: 1.5;
+  user-select: text;
+}
+.ai-answer .ai-actions {
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--blue);
+}
 .ai-progress {
   display: flex;
   align-items: center;

@@ -12,6 +12,8 @@ Failed and uncertain messages retain their contents until dismissed or resolved.
 
 ## AI Assist
 
+Ask a question or request a draft edit in the same box. Answers appear below the prompt. **Copy** copies plain text. **Ask follow-up** includes the last question and answer with your next request. **Insert into draft** inserts at the saved cursor or appends when no cursor was saved. With selected text, **Replace selection** replaces it. Closing AI Assist clears the answer.
+
 In service mode, use **Ctrl+K** in the composer. Enter inserts a new line and **Ctrl+Enter** applies the instruction. Escape cancels. Ctrl+Z reverses a completed AI edit across all six fields and Ctrl+Y reapplies it. Check recipients and content before sending.
 
 Use **Settings → AI Assist** or the gear beside the prompt to save model, effort and conversation defaults locally. The composer dropdowns override them for the open draft. The expand button switches between five and twelve lines and remembers your choice. Codex models and effort levels come from the service user's Codex cache. [Other AI profiles](#other-ai-providers) also appear in the model picker. LiteMail starts with GPT-6.1 Terra and Low when available, falling back to the CLI default with Low.
