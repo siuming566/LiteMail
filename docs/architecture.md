@@ -17,8 +17,6 @@ Use one service per data root. Back up the entire root after stopping the servic
 
 ## AI Automation
 
-`AutomationWorker` runs as a single `BackgroundService` alongside `Mailbox` and stays idle (zero polling, zero timers, zero inference) when automation is disabled. Additive SQLite tables (`automation_state`, `automation_revision`, `automation_cursor`, `automation_schedule`, `automation_job`, `automation_effect`, `automation_suppression`, `automation_run`, `ai_activity`) store rules, cursors, schedules, durable jobs, effect journal entries and local reports outside the `messages` table.
+MailAutomation holds proposed events in memory for 15 minutes. Confirmation writes a versioned rule set and its timers in one SQLite transaction. Inbox reconciliation advances a cursor and queues individual events atomically. Scheduled events run per mailbox. The composer requests warnings before submitting a draft.
 
-- **Compile & validate**: `AutomationCompiler` sends only the numbered rule text, account list and timezone (never mailbox content) to the selected provider, deserializing strictly to sealed C# records with `UnmappedMemberHandling.Disallow`. Codex CLI runs in a restricted non-interactive session.
-- **Arrival capture**: `Mailbox` invokes `AutomationWorker.OnInboxReconciled` after headers are saved and reconciled, separately from desktop notifications (`InboxCursor`).
-- **Effects & recovery**: Writes acquire the account gate, record intent in `automation_effect` before remote mutation, check suppression/generation/policy, and reconcile uncertain pending effects on restart without blind retries. Internal routes live under `/api/v1/automation` with the same bearer authentication.
+The selected model decides which reviewed tools to call. The service validates scope, message identity, connection revision and permitted folders. Interrupted events generate a local warning and are never replayed automatically.

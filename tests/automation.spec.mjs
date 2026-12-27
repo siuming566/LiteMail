@@ -108,15 +108,7 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
     },
   ]
 
-  let rulesState = {
-    enabled: false,
-    generation: 1,
-    timezone: 'UTC',
-    inFlight: 0,
-    nextRuns: [],
-    draft: null,
-    active: null,
-  }
+  let saved = []
   const messageHits = []
   const discoverHits = []
   let savedRulesBody = null
@@ -237,90 +229,19 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
         return route.fulfill({ status: 204 })
       }
     }
-    if (path === 'automation/rules' && req.method() === 'GET')
-      return route.fulfill({ json: rulesState })
-    if (path === 'automation/rules' && req.method() === 'PUT') {
-      savedRulesBody = req.postDataJSON()
-      rulesState = {
-        ...rulesState,
-        draft: {
-          id: 'rev-1',
-          version: 1,
-          text: savedRulesBody.text,
-          connectionId: savedRulesBody.connectionId,
-          familyId: savedRulesBody.familyId,
-          effort: savedRulesBody.effort,
-          status: 'valid',
-          errors: [],
-          summaries: [
-            {
-              ruleId: 'r1',
-              line: 1,
-              summary: 'On incoming Inbox mail: for GitHub comments, flag.',
-              trigger: 'mail.received',
-              scope: '1 approved Inbox(es)',
-              folders: [],
-              writes: ['Flag message'],
-            },
-          ],
-          grants: {
-            allowFlag: true,
-            allowCreateFolders: false,
-            dataExposure: 'Sends only rules text during compilation.',
-          },
-        },
-      }
-      return route.fulfill({
-        status: 202,
-        json: { jobId: 'job-1', revisionId: 'rev-1', version: 1, status: 'compiling' },
-      })
+    if (path === 'automation/sets') return route.fulfill({ json: saved })
+    if (path === 'automation/review') {
+      savedRulesBody = { ...req.postDataJSON(), id: 'rule1', name: 'GitHub', version: 1,
+        hooks: [{ event: 'arrival', instruction: 'Flag GitHub comments', tools: ['flag'] }] }
+      return route.fulfill({ json: { token: 'review', rule: savedRulesBody } })
     }
-    if (path === 'automation/jobs/job-1') {
-      return route.fulfill({
-        json: {
-          id: 'job-1',
-          state: 'done',
-          result: { status: 'valid', revisionId: 'rev-1' },
-        },
-      })
+    if (path === 'automation/confirm/review') {
+      saved = [savedRulesBody]
+      return route.fulfill({ json: saved })
     }
-    if (path === 'automation/preview') {
-      return route.fulfill({
-        status: 202,
-        json: { jobId: 'job-prev' },
-      })
-    }
-    if (path === 'automation/jobs/job-prev') {
-      return route.fulfill({
-        json: {
-          id: 'job-prev',
-          state: 'done',
-          result: {
-            empty: false,
-            sampled: 1,
-            warnings: [],
-            items: [
-              {
-                account: 'acc-1',
-                messageId: 'msg-gh',
-                folder: 'Inbox',
-                subject: 'PR #42 discussion',
-                from: 'notifications@github.com',
-                proposedAction: 'Flag',
-                reason: 'GitHub mention',
-              },
-            ],
-          },
-        },
-      })
-    }
-    if (path === 'automation/activate') {
-      rulesState = { ...rulesState, enabled: true, active: rulesState.draft }
-      return route.fulfill({ json: { enabled: true, activeVersion: 1 } })
-    }
-    if (path === 'automation/pause') {
-      rulesState = { ...rulesState, enabled: false }
-      return route.fulfill({ json: { enabled: false, inFlight: 0 } })
+    if (path === 'automation/toggle') {
+      saved[0].enabled = req.postDataJSON().enabled
+      return route.fulfill({ json: saved })
     }
     return route.fulfill({ status: 404 })
   })
@@ -340,7 +261,7 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
   const discCountBefore = discoverHits.length
   await page.getByRole('button', { name: 'AI Activities' }).click()
   await expect(page.locator('.messages h2')).toHaveText('AI Activities')
-  await expect(page.locator('.activity-heading').getByRole('button', { name: 'Rules' })).toBeVisible()
+  await expect(page.locator('.tools').getByRole('button', { name: 'Automation' })).toBeVisible()
   // Real-mail Reply/Forward/Archive/Move buttons are hidden in AI Activity view.
   await expect(page.locator('.tools button', { hasText: 'Reply' })).toHaveCount(0)
   await expect(page.locator('.tools button', { hasText: 'Archive' })).toHaveCount(0)
@@ -364,27 +285,22 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
   await expect(page.getByRole('button', { name: /archived policy/ })).toBeVisible()
   await page.getByRole('button', { name: 'Back to AI Activities' }).click()
 
-  // Open Rules dialog: save -> compile -> preview -> enable -> pause.
+  await expect(page.locator('.tools').getByText('New mail')).toBeVisible()
   await expect(page.locator('.tools').getByRole('button', { name: 'Rules' })).toHaveCount(0)
-  await page.locator('.activity-heading').getByRole('button', { name: 'Rules' }).click()
-  const dialog = page.getByRole('dialog', { name: 'AI Rules' })
+  await page.locator('.tools').getByRole('button', { name: 'Automation' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Automation' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: /^Automation model:/ }).click()
   await dialog.getByRole('option', { name: /GPT-6.1 Terra/ }).click()
   await dialog.locator('textarea').fill('Highlight GitHub comments')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect.poll(() => savedRulesBody?.connectionId).toBe('builtin-codex')
-  await expect(dialog.getByText('On incoming Inbox mail: for GitHub comments, flag.')).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Test' })).toBeDisabled()
-  await dialog.getByLabel(/I understand what data is sent/).check()
-  await dialog.getByRole('button', { name: 'Test' }).click()
-  await expect(dialog.getByText('PR #42 discussion')).toBeVisible()
-  await dialog.getByLabel(/Allow flagging/).check()
-  await dialog.getByRole('button', { name: 'Enable' }).click()
-  await expect(dialog.locator('.ai-rules-badge')).toHaveText('Active')
-  await dialog.getByRole('button', { name: 'Pause' }).click()
-  await expect(dialog.locator('.ai-rules-badge')).toHaveText('Paused')
-  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog.getByText('Flag GitHub comments')).toBeVisible()
+  expect(saved).toHaveLength(0)
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await dialog.getByRole('switch', { name: 'Pause GitHub' }).click()
+  await expect(dialog.getByRole('switch', { name: 'Enable GitHub' })).not.toBeChecked()
+  await dialog.getByRole('button', { name: 'Close automation' }).click()
   await expect(dialog).toHaveCount(0)
 
   // Verify local delete removes report without touching real mail.

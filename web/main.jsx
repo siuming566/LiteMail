@@ -25,6 +25,7 @@ import {
   Folder,
   RefreshCw,
   Sparkle,
+  Bot,
   Settings,
   Inbox,
   Flag,
@@ -674,7 +675,7 @@ function App({ initial, service, records = [], test }) {
   }
   function contextItems() {
     if (activityView && !context.account && !context.custom) {
-      if (!current) return [['Open Rules', () => setRulesOpen(true)]]
+      if (!current) return [['Open automation', () => setRulesOpen(true)]]
       return [
         [current.unread ? 'Mark as read' : 'Mark as unread', read],
         [current.flagged ? 'Remove flag' : 'Flag report', flag],
@@ -940,22 +941,26 @@ function App({ initial, service, records = [], test }) {
           >
             <Menu />
           </button>
-          {!activityView && (
-            <div className="split">
-              <button onClick={() => start()}>
-                <Plus />
-                New mail
-              </button>
-              <Drop
-                label="Choose sending mailbox"
-                disabled={!accounts.length}
-                items={accounts.map((name, i) => [name, () => start(null, i)])}
-              >
-                <ChevronDown />
-              </Drop>
-            </div>
+          <div className="split">
+            <button onClick={() => start()}>
+              <Plus />
+              New mail
+            </button>
+            <Drop
+              label="Choose sending mailbox"
+              disabled={!accounts.length}
+              items={accounts.map((name, i) => [name, () => start(null, i)])}
+            >
+              <ChevronDown />
+            </Drop>
+          </div>
+          <i />
+          {activityView && (
+            <button onClick={() => setRulesOpen(true)}>
+              <Bot className="auto-bot" />
+              Automation
+            </button>
           )}
-          {!activityView && <i />}
           {!activityView &&
             actions.map(([label, fn], i) => {
               const Icon = [Reply, ReplyAll, Forward][i]
@@ -966,7 +971,7 @@ function App({ initial, service, records = [], test }) {
                 </button>
               )
             })}
-          {!activityView && <i />}
+          <i />
           <button
             disabled={
               activityView ? !current : !m || draft || m.folder === 'Trash'
@@ -1093,17 +1098,7 @@ function App({ initial, service, records = [], test }) {
           </aside>
           <section className="messages">
             <div className="filters">
-              {activityView ? (
-                <header className="activity-heading">
-                  <h2>{heading}</h2>
-                  <button className="primary" onClick={() => setRulesOpen(true)}>
-                    <Sparkle />
-                    Rules
-                  </button>
-                </header>
-              ) : (
-                <h2>{heading}</h2>
-              )}
+              <h2>{heading}</h2>
               <div>
                 <button
                   className={!unread ? 'active' : ''}
@@ -1596,10 +1591,6 @@ function App({ initial, service, records = [], test }) {
               setRulesOpen(false)
               setSettingsTab(2)
               configure(true)
-            }}
-            onChanged={() => {
-              remote.refresh()
-              activity.refresh()
             }}
           />
         )}

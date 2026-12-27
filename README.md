@@ -20,20 +20,13 @@ The message editor also includes tools for shortening a draft, adjusting its ton
 
 ## Mail automation
 
-In **Favourites → AI Activities → Rules**, you can describe how LiteMail should handle incoming mail and scheduled tasks. Select the accounts and model, then enter one instruction per line.
+Open **Favourites → AI Activities → Automation**. Choose mailboxes and a model for each rule set, then describe what you want in your own words.
 
-```text
-Flag GitHub comments that need my attention.
-Move promotional emails to the Promotions folder.
-Summarize unread work email every weekday at 09:00.
-Archive Inbox messages older than one year into folders by year.
-```
+> Move promotional emails to Promotions. Create the folder if necessary. Keep receipts in my Inbox. Every weekday at 9 am, summarize unread invoices. Before sending, warn me if I forgot to include a currency in a quote.
 
-When you save the rules, LiteMail shows how it interpreted each instruction, when it will run, and which permissions it needs. **Test** previews the proposed changes on a sample of messages without modifying your mailbox. Rules remain inactive until you enable them.
+**Save** asks the model to group your instructions by event. Review the timing, actions and folders, then choose **Confirm** or **Edit again**. Each rule set has its own on/off switch.
 
-![AI Rules showing how a GitHub notification rule would flag a sample message](docs/screenshots/ai-rules.png)
-
-LiteMail uses the model to interpret rules when you save them. Tasks based on dates or other explicit criteria can then run without a model request for each message. Scheduled tasks require the mail service to be running.
+![Automation with mailbox selection, instructions and a model picker](docs/screenshots/ai-rules.png)
 
 ### Briefings and activity reports
 
@@ -89,8 +82,8 @@ Open **Settings → AI Assist** to [configure a provider](docs/guide.md#other-ai
 
 - **Local storage.** LiteMail stores cached mail and activity reports unencrypted on disk. Keep the service bound to the loopback interface and stop LiteMail before backing up the data directory.
 - **Search and AI Assist.** Searches may reach enabled mail providers. Depending on the task, [AI Assist](docs/guide.md#ai-assist) may send messages, drafts, recipient addresses including Bcc, contacts, and conversation history to the selected AI provider.
-- **Rule processing.** Saving rules sends the instructions and selected account metadata to the model. Previews and active rules that require AI analysis may also send message excerpts.
-- **Mailbox changes.** Automation is disabled by default. Once enabled, rules can flag or move messages in your mail account. Suspected spam stays in the Inbox for review. Rules cannot send email or permanently delete messages.
+- **Rule processing.** The model receives your instructions for review. Each enabled arrival rule set processes each new message individually. Scheduled checks may search cached Inbox mail. Before-send checks share draft text, To and Cc recipients and attachment names. Model usage may incur charges.
+- **Mailbox changes.** Confirmed rules can create folders, move mail, flag messages and change read status. Automation cannot send or permanently delete mail.
 
 ## Development
 

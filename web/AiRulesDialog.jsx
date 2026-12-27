@@ -1,533 +1,206 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Pause, Play, RefreshCw, Sparkle, TestTube2, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { Bot, Plus, X, Mail, Clock, Send } from 'lucide-react'
 import AiModelPicker from './AiModelPicker'
-import {
-  loadSurfaceState,
-  persistSurfaceSelection,
-  resolveSurfaceSelection,
-  useAiCatalog,
-} from './aiState'
+import { loadSurfaceState, resolveSurfaceSelection, useAiCatalog } from './aiState'
 import './ai-rules.css'
 
-function browserTimezone() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
+function newRule(accounts) {
+  const model = loadSurfaceState('automation').selection
+  const connected = accounts.filter(a => a.enabled)
+  return {
+    id: '', version: 0, name: '', text: '', enabled: true,
+    accounts: connected.length === 1 ? [connected[0].id] : [],
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    connectionId: model?.connectionId || '', familyId: model?.familyId || '',
+    effort: model?.effort || '',
   }
 }
 
-export default function AiRulesDialog({
-  service,
-  accounts = [],
-  onClose,
-  onManageProviders,
-  onChanged,
-}) {
-  const dialogRef = useRef(null)
-  const textareaRef = useRef(null)
-  const [text, setText] = useState('')
-  const [savedText, setSavedText] = useState('')
-  const [state, setState] = useState(null)
-  const [draftRev, setDraftRev] = useState(null)
-  const [activeRev, setActiveRev] = useState(null)
-  const [timezone, setTimezone] = useState(browserTimezone)
-  const [loading, setLoading] = useState(true)
-  const [checking, setChecking] = useState(false)
-  const [previewing, setPreviewing] = useState(false)
-  const [preview, setPreview] = useState(null)
+const tools = {
+  flag: 'Flag', markRead: 'Mark read', markUnread: 'Mark unread',
+  move: 'Move', createFolder: 'Create folder', report: 'Publish report',
+  search: 'Search Inbox', read: 'Read messages', warn: 'Warn before sending',
+}
+
+function Review({ rule, accounts, model, back, confirm, busy, error }) {
+  const dialog = useRef(null)
+  useEffect(() => { dialog.current.showModal() }, [])
+  return (
+    <dialog ref={dialog} className="auto-review" aria-label="Review automation"
+      onCancel={e => { e.preventDefault(); if (!busy) back() }}>
+      <h2>Review automation</h2>
+      <p><strong>{rule.name}</strong> · {rule.enabled ? 'On' : 'Paused'}</p>
+      <p>{accounts.filter(a => rule.accounts.includes(a.id)).map(a => a.email).join(', ')}</p>
+      {rule.hooks.map((hook, i) => {
+        const schedule = hook.event === 'schedule'
+        const Icon = schedule ? Clock : hook.event === 'arrival' ? Mail : Send
+        return <section key={i}>
+          <Icon />
+          <div>
+            <strong>{schedule
+              ? (hook.frequency === 'daily' ? 'Every day' : 'Weekdays') + ' at ' + hook.time + ' · ' + rule.timezone
+              : hook.event === 'arrival' ? 'When mail arrives' : 'Before sending'}</strong>
+            <p>{hook.instruction}</p>
+            <small>{hook.tools.map(t => tools[t]).join(' · ')}
+              {hook.folders?.length > 0 && ' → ' + hook.folders.join(', ')}</small>
+          </div>
+        </section>
+      })}
+      <p className="auto-note">{model} will receive relevant message or draft content when these events run.</p>
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button disabled={busy} onClick={back}>Edit again</button>
+        <button disabled={busy} className="primary" onClick={confirm}>Confirm</button>
+      </footer>
+    </dialog>
+  )
+}
+
+export default function AiRulesDialog({ service, accounts, onClose, onManageProviders }) {
+  const dialog = useRef(null)
+  const { catalog, loading, refreshAll, addManualModel } = useAiCatalog(service)
+  const [rules, setRules] = useState([])
+  const [draft, setDraft] = useState(() => newRule(accounts))
+  const [dirty, setDirty] = useState(false)
+  const [busy, setBusy] = useState('Loading…')
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [allowFlag, setAllowFlag] = useState(false)
-  const [allowCreateFolders, setAllowCreateFolders] = useState(false)
-  const [scope, setScope] = useState(null)
-  const [scopeChanged, setScopeChanged] = useState(false)
-  const [acceptExposure, setAcceptExposure] = useState(false)
-  const [surfaceState, setSurfaceState] = useState(() => loadSurfaceState('automation'))
-  const { catalog, loading: catalogLoading, refreshAll, addManualModel } = useAiCatalog(service, true)
+  const [review, setReview] = useState(null)
+  const preferences = loadSurfaceState('automation')
+  const resolved = resolveSurfaceSelection(catalog, {
+    ...preferences, selection: draft.connectionId ? draft : null,
+  }, 'automation')
 
-  const resolved = resolveSurfaceSelection(catalog, surfaceState, 'automation')
-  const [modelChanged, setModelChanged] = useState(false)
-  const dirty = text !== savedText || modelChanged || scopeChanged
-
-  const loadRules = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const data = await service.api('automation/rules')
-      setState(data)
-      setDraftRev(data.draft || null)
-      setActiveRev(data.active || null)
-      const initialText = data.draft?.text ?? data.active?.text ?? ''
-      setText(initialText)
-      setSavedText(initialText)
-      const saved = data.draft || data.active
-      if (saved?.connectionId && saved.familyId) {
-        const { connectionId, familyId, effort } = saved
-        setSurfaceState((prev) => ({ ...prev, selection: { connectionId, familyId, effort } }))
-      }
-      setModelChanged(false)
-      if (data.timezone) setTimezone(data.timezone)
-      setAllowFlag(false)
-      setAllowCreateFolders(false)
-      setScope(saved?.scopeAccountIds ?? null)
-      setScopeChanged(false)
-      setAcceptExposure(false)
-    } catch (e) {
-      setError(e.message || 'Could not load automation rules.')
-    } finally {
-      setLoading(false)
-    }
+  useEffect(() => {
+    const root = dialog.current
+    root.showModal()
+    const controller = new AbortController()
+    service.api('automation/sets', { signal: controller.signal }).then(items => {
+      setRules(items)
+      if (items.length) setDraft(items[0])
+    }).catch(e => { if (!controller.signal.aborted) setError(e.message) })
+      .finally(() => { if (!controller.signal.aborted) setBusy('') })
+    return () => { controller.abort(); root.close() }
   }, [service])
 
-  useEffect(() => {
-    loadRules()
-  }, [loadRules])
-
-  useEffect(() => {
-    const dlg = dialogRef.current
-    if (dlg && !dlg.open) dlg.showModal()
-    textareaRef.current?.focus()
-  }, [])
-
-  function requestClose() {
-    if (dirty && !confirm('Discard unsaved rule changes?')) return
-    onClose()
-  }
-
-  async function pollJob(jobId, onDone) {
-    for (let i = 0; i < 90; i++) {
-      const job = await service.api('automation/jobs/' + encodeURIComponent(jobId))
-      if (job.state === 'done' || job.state === 'failed' || job.state === 'cancelled') {
-        await onDone(job)
-        return
-      }
-      await new Promise((r) => setTimeout(r, 250))
-    }
-    throw new Error('Timed out waiting for rule check.')
-  }
-
-  async function handleSave() {
-    if (loading || checking) return
+  function select(rule) {
+    setDraft(rule || newRule(accounts))
+    setDirty(false)
+    setReview(null)
     setError('')
-    setNotice('')
-    setPreview(null)
-    const sel = resolved?.status === 'ready' ? resolved.selection : null
-    try {
-      const res = await service.api('automation/rules', {
-        method: 'PUT',
-        body: {
-          expectedVersion: draftRev?.version ?? undefined,
-          text,
-          connectionId: sel?.connectionId || undefined,
-          familyId: sel?.familyId || undefined,
-          effort: sel?.effort || undefined,
-          timezone,
-          accountIds: accounts.filter((a) => a.enabled && (!scope || scope.includes(a.id))).map((a) => a.id),
-        },
-      })
-      setSavedText(text)
-      if (res.empty) {
-        setDraftRev({
-          id: res.revisionId,
-          version: res.version,
-          text,
-          status: 'empty',
-          errors: [],
-          summaries: [],
-        })
-        if (state?.enabled && confirm('Your rules document is empty. Pause automation now?')) {
-          await handlePause()
-        } else {
-          setNotice('Empty draft saved.')
-        }
-        return
-      }
-      setChecking(true)
-      setNotice('Checking rules…')
-      await pollJob(res.jobId, async (job) => {
-        setChecking(false)
-        await loadRules()
-        if (job.state === 'failed') {
-          setError(job.error || 'Compilation failed.')
-        } else if (job.result?.status === 'valid') {
-          setNotice('Rules compiled. Review permissions, test, then enable.')
-        } else {
-          setNotice('')
-        }
-      })
-    } catch (e) {
-      setChecking(false)
-      if (e.status === 409) {
-        setError('Rules draft was modified elsewhere. Reload before saving again.')
-      } else {
-        setError(e.message || 'Could not save rules.')
-      }
-    }
   }
-
-  async function handlePreview() {
-    if (!draftRev?.id) return
+  function edit(patch) {
+    setDraft({ ...draft, ...patch })
+    setDirty(true)
     setError('')
-    setPreviewing(true)
-    setPreview(null)
-    try {
-      const res = await service.api('automation/preview', {
-        method: 'POST',
-        body: { revisionId: draftRev.id, acceptDataExposure: acceptExposure },
-      })
-      await pollJob(res.jobId, (job) => {
-        setPreviewing(false)
-        if (job.state === 'failed') {
-          setError(job.error || 'Preview failed.')
-        } else {
-          setPreview(job.result || { empty: true, sampled: 0, items: [], warnings: [] })
-        }
-      })
-    } catch (e) {
-      setPreviewing(false)
-      setError(e.message || 'Could not run preview.')
-    }
   }
-
-  async function handleActivate() {
-    if (!draftRev?.id) return
+  function canLeave() {
+    return !busy && (!dirty || window.confirm('Discard your unsaved changes?'))
+  }
+  function close() {
+    if (canLeave()) onClose()
+  }
+  async function post(path, body, label, apply) {
+    if (busy) return
+    setBusy(label)
     setError('')
-    setNotice('')
-    try {
-      await service.api('automation/activate', {
-        method: 'POST',
-        body: {
-          revisionId: draftRev.id,
-          expectedActiveVersion: activeRev?.version ?? 0,
-          allowFlag,
-          allowCreateFolders,
-          acceptDataExposure: acceptExposure,
-        },
-      })
-      await loadRules()
-      onChanged?.()
-      setNotice('Rules enabled. Existing Inbox mail is baselined and will not be replayed.')
-    } catch (e) {
-      setError(e.message || 'Could not enable rules.')
+    try { apply(await service.api('automation/' + path, { method: 'POST', body })) }
+    catch (e) { setError(e.message) }
+    finally { setBusy('') }
+  }
+  function toggle(rule) {
+    if (!rule.id || (rule.id === draft.id && dirty)) {
+      edit({ enabled: !draft.enabled })
+      return
     }
+    post('toggle', { id: rule.id, version: rule.version, enabled: !rule.enabled }, 'Updating…', items => {
+      setRules(items)
+      if (rule.id === draft.id) select(items.find(item => item.id === rule.id))
+    })
   }
-
-  async function handlePause() {
-    setError('')
-    setNotice('')
-    try {
-      const res = await service.api('automation/pause', { method: 'POST' })
-      await loadRules()
-      onChanged?.()
-      setNotice(
-        res?.inFlight > 0
-          ? `Paused. ${res.inFlight} in-flight operation(s) are finishing or reconciling.`
-          : 'Automation paused.',
-      )
-    } catch (e) {
-      setError(e.message || 'Could not pause automation.')
-    }
+  function save() {
+    if (resolved.status !== 'ready') return setError(resolved.reason || 'Choose a model.')
+    if (!draft.accounts.length || !draft.text.trim()) return setError('Select a mailbox and enter instructions.')
+    const { connectionId, familyId, effort } = resolved.selection
+    post('review', { ...draft, connectionId, familyId, effort }, 'Reviewing instructions…', setReview)
   }
-
-  function handleSelectModel(next) {
-    setSurfaceState(persistSurfaceSelection('automation', next))
-    setModelChanged(true)
-    setAcceptExposure(false)
+  function confirm() {
+    post('confirm/' + review.token, {}, 'Saving…', items => {
+      setRules(items)
+      select(items.find(r => r.id === review.rule.id))
+    })
   }
-
-  function handleKeyDown(e) {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      requestClose()
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault()
-      handleSave()
-    }
+  function remove() {
+    if (!window.confirm('Delete this rule set?')) return
+    post('delete', { id: draft.id, version: draft.version }, 'Deleting…', items => {
+      setRules(items)
+      select(items[0])
+    })
   }
-
-  const canTest =
-    acceptExposure && !dirty && !checking && !previewing && draftRev && ['valid', 'active'].includes(draftRev.status)
-  const canEnable =
-    !dirty && !checking && draftRev && ['valid', 'active'].includes(draftRev.status)
-
-  const requiresFlag = draftRev?.summaries?.some((s) =>
-    s.writes?.some((w) => w.toLowerCase().includes('flag')),
-  )
-  const requiresFolders = draftRev?.summaries?.some((s) =>
-    s.writes?.some((w) => w.toLowerCase().includes('folder')),
-  )
-  const requiresTrash = draftRev?.summaries?.some((s) =>
-    s.writes?.some((w) => w.toLowerCase().includes('trash')),
-  )
-  const statusLabel = state?.enabled
-    ? state.baselinePending
-      ? 'Active · Baseline pending'
-      : 'Active'
-    : activeRev
-      ? 'Paused'
-      : 'Disabled'
-
+  const list = draft.id ? rules : [...rules, draft]
   return (
-    <dialog
-      ref={dialogRef}
-      className="ai-rules-dialog"
-      aria-label="AI Rules"
-      onCancel={(e) => {
-        e.preventDefault()
-        requestClose()
-      }}
-      onKeyDown={handleKeyDown}
-    >
+    <dialog ref={dialog} className="ai-rules-dialog" aria-label="Automation"
+      onCancel={e => { e.preventDefault(); close() }}>
       <div className="ai-rules-header">
-        <div className="ai-rules-title">
-          <Sparkle />
-          <h2>AI Rules</h2>
-          <span className={'ai-rules-badge ' + (state?.enabled ? 'active' : '')}>
-            {statusLabel}
-          </span>
-        </div>
-        <div className="ai-rules-picker">
-          <AiModelPicker
-            surface="automation"
-            disabled={checking || loading}
-            catalog={catalog}
-            loading={catalogLoading}
-            resolved={resolved}
-            recents={surfaceState.recents}
-            effortByModel={surfaceState.effortByModel}
-            onSelect={handleSelectModel}
-            onEffortChange={(effort) => {
-              if (!resolved?.selection) return
-              handleSelectModel({ ...resolved.selection, effort })
-            }}
-            onManageProviders={onManageProviders}
-            onRetry={refreshAll}
-            onAddManualModel={addManualModel}
-            label="Automation model"
-          />
-        </div>
-        <div className="ai-rules-header-actions">
-          <button
-            type="button"
-            className="ai-rules-pause"
-            onClick={handlePause}
-            disabled={!state?.enabled && !loading}
-            title="Pause automation immediately"
-          >
-            <Pause />
-            Pause
-          </button>
-          <button
-            type="button"
-            title="Close rules"
-            aria-label="Close"
-            onClick={requestClose}
-          >
-            <X />
-          </button>
-        </div>
+        <Bot className="auto-bot" /><h2>Automation</h2>
+        <button disabled={!!busy} aria-label="Close automation" onClick={close}><X /></button>
       </div>
-
-      {state?.enabled && activeRev && (dirty || (draftRev && draftRev.id !== activeRev.id)) && (
-        <div className="ai-rules-banner" role="status">
-          Previous revision (v{activeRev.version}) remains active until you replace it or pause.
-        </div>
-      )}
-
-      {resolved?.status === 'empty' && (
-        <div className="ai-rules-banner warn" role="status">
-          {resolved.reason}
-        </div>
-      )}
-
-      {error && (
-        <div className="ai-rules-banner error" role="alert">
-          {error}
-        </div>
-      )}
-      {notice && !error && (
-        <div className="ai-rules-banner ok" role="status">
-          {notice}
-        </div>
-      )}
-
-      <div className="ai-rules-body">
-        <div className="ai-rules-editor-pane">
-          <details>
-            <summary>Accounts included when saving rules</summary>
-            {accounts.filter((a) => a.enabled).map((a) => (
-              <label key={a.id} className="grant-row">
-                <input type="checkbox" disabled={loading || checking}
-                  checked={!scope || scope.includes(a.id)}
-                  onChange={(e) => {
-                    const selected = scope ?? accounts.filter((item) => item.enabled).map((item) => item.id)
-                    setScope(e.target.checked ? [...selected, a.id] : selected.filter((id) => id !== a.id))
-                    setScopeChanged(true)
-                    setAcceptExposure(false)
-                  }}
-                />
-                {a.email}
-              </label>
-            ))}
-            <small>Saving sends your instructions and selected account names, addresses and provider IDs to the chosen model.</small>
-          </details>
-          <label htmlFor="ai-rules-textarea">
-            Rules document (one instruction per line; lines starting with # are comments)
-          </label>
-          <textarea
-            id="ai-rules-textarea"
-            readOnly={checking || loading}
-            ref={textareaRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={
-              'Put ad mails in Ad\nDelete spam\nHighlight work\nHighlight upstream updates and GitHub comments\nArchive mail older than a year into yearXXXX\nSummarise my unread work mail every day at 9'
-            }
-            spellCheck={false}
-          />
-          <div className="ai-rules-footer-bar">
-            <small>Time zone: {timezone}</small>
-            <div className="ai-rules-actions">
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={checking || loading}
-                className="primary"
-              >
-                {checking ? <RefreshCw className="spin" /> : null}
-                {checking ? 'Checking rules…' : 'Save'}
-              </button>
-              <button
-                type="button"
-                onClick={handlePreview}
-                disabled={!canTest}
-                title="Preview proposed actions on a bounded sample without modifying mail"
-              >
-                <TestTube2 />
-                {previewing ? 'Testing…' : 'Test'}
-              </button>
-              <button
-                type="button"
-                onClick={handleActivate}
-                disabled={!canEnable}
-                className="primary"
-              >
-                <Play />
-                {state?.enabled ? 'Replace active rules' : 'Enable'}
-              </button>
-            </div>
+      <div className="auto-layout">
+        <div className="auto-sets">
+          <strong>Rule sets</strong>
+          <div className="auto-list">
+            {list.map(item => {
+              const selected = item.id === draft.id
+              const rule = selected ? draft : item
+              const name = rule.name || 'New rule set'
+              return <div key={rule.id} className={selected ? 'selected' : ''}>
+                <button disabled={!!busy} title={name}
+                  onClick={() => { if (!selected && canLeave()) select(rule) }}><span>{name}</span></button>
+                <button role="switch" aria-checked={rule.enabled} disabled={!!busy}
+                  aria-label={(rule.enabled ? 'Pause ' : 'Enable ') + name}
+                  title={rule.enabled ? 'Pause' : 'Enable'} onClick={() => toggle(rule)} />
+              </div>
+            })}
           </div>
+          <button disabled={!!busy} onClick={() => { if (canLeave()) select() }}><Plus />New rule set</button>
         </div>
-
-        <aside className="ai-rules-feedback" aria-label="Rule interpretation and review">
-          <h3>Review &amp; Permissions</h3>
-          {draftRev?.status === 'compiling' || checking ? (
-            <p className="muted">Checking rules…</p>
-          ) : null}
-
-          {draftRev?.errors?.length > 0 && (
-            <div className="ai-rules-errors" role="alert">
-              <h4>Issues to fix</h4>
-              {draftRev.errors.map((err, i) => (
-                <div key={i} className="ai-rules-error-item">
-                  <strong>{err.line > 0 ? `Line ${err.line}` : 'Document'}:</strong>{' '}
-                  {err.message}
-                  {err.suggestion && <div className="suggestion">{err.suggestion}</div>}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {draftRev?.summaries?.length > 0 && (
-            <div className="ai-rules-summaries">
-              {draftRev.summaries.map((s) => (
-                <div key={s.ruleId} className="ai-rules-card">
-                  <div className="ai-rules-card-head">
-                    <strong>Line {s.line}</strong>
-                    <small>{s.scope}</small>
-                  </div>
-                  <p>{s.summary}</p>
-                  {s.nextLocalRun && <small>Next run: {s.nextLocalRun}</small>}
-                  {s.folders?.length > 0 && (
-                    <small>Folders: {s.folders.join(', ')}</small>
-                  )}
-                  {s.writes?.length > 0 && (
-                    <small>Actions: {s.writes.join('; ')}</small>
-                  )}
-                  {s.clarification && (
-                    <small className="clarify">Note: {s.clarification}</small>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {['valid', 'active'].includes(draftRev?.status) && (
-            <div className="ai-rules-grants">
-              <h4>Permissions</h4>
-              <p>{accounts.filter((a) => draftRev.scopeAccountIds?.includes(a.id)).map((a) => a.email).join(', ')}</p>
-              {draftRev.grants?.dataExposure && (
-                <p className="exposure">{draftRev.grants.dataExposure}</p>
-              )}
-              {requiresFlag && (
-                <label className="grant-row">
-                  <input
-                    type="checkbox"
-                    checked={allowFlag}
-                    onChange={(e) => setAllowFlag(e.target.checked)}
-                  />
-                  <span>Allow flagging matching messages</span>
-                </label>
-              )}
-              {requiresFolders && (
-                <label className="grant-row">
-                  <input
-                    type="checkbox"
-                    checked={allowCreateFolders}
-                    onChange={(e) => setAllowCreateFolders(e.target.checked)}
-                  />
-                  <span>Allow creating target folders and moving mail</span>
-                </label>
-              )}
-              {requiresTrash && (
-                <p>Suspected spam stays in your Inbox. Review the linked messages in AI Activities.</p>
-              )}
-              <label className="grant-row">
-                <input
-                  type="checkbox"
-                  checked={acceptExposure}
-                  onChange={(e) => setAcceptExposure(e.target.checked)}
-                />
-                <span>I understand what data is sent to the selected AI provider</span>
-              </label>
-            </div>
-          )}
-
-          {preview && (
-            <div className="ai-rules-preview">
-              <h4>Preview ({preview.sampled} sampled · No mail changed)</h4>
-              {preview.warnings?.map((w, i) => (
-                <p key={i} className="clarify">
-                  {w}
-                </p>
-              ))}
-              {preview.items?.length === 0 ? (
-                <p className="muted">No actions proposed for the sampled messages.</p>
-              ) : (
-                preview.items.map((item, i) => (
-                  <div key={i} className="ai-rules-card">
-                    <strong>{item.proposedAction}</strong>
-                    <div>{item.subject || '(No subject)'}</div>
-                    <small>{item.from}</small>
-                    <small>{item.reason}</small>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-        </aside>
+        <div className="auto-edit">
+          <input className="auto-name" aria-label="Rule set name" disabled={!!busy} value={draft.name}
+            placeholder="Name (optional)" onChange={e => edit({ name: e.target.value })} />
+          <strong>Applies to</strong>
+          <div className="auto-accounts">
+            {accounts.map(a => <label key={a.id}>
+              <input type="checkbox" checked={draft.accounts.includes(a.id)}
+                disabled={!!busy || (!a.enabled && !draft.accounts.includes(a.id))}
+                onChange={e => edit({ accounts: e.target.checked ? [...draft.accounts, a.id] :
+                  draft.accounts.filter(id => id !== a.id) })} />
+              {a.email}{!a.enabled && ' (disconnected)'}
+            </label>)}
+          </div>
+          <div className="auto-text">
+            <textarea aria-label="Instructions" disabled={!!busy} maxLength={12000} value={draft.text}
+              placeholder="Describe what you want to happen when mail arrives, on a schedule or before sending."
+              onChange={e => edit({ text: e.target.value })} />
+            <AiModelPicker surface="automation" label="Automation model" catalog={catalog} loading={loading}
+              disabled={!!busy} resolved={resolved} recents={preferences.recents}
+              effortByModel={preferences.effortByModel}
+              onSelect={({ connectionId, familyId, effort }) => edit({ connectionId, familyId, effort })}
+              onEffortChange={effort => edit({ effort })}
+              onRetry={refreshAll} onAddManualModel={addManualModel}
+              onManageProviders={() => { if (canLeave()) onManageProviders() }} />
+          </div>
+          <div className="auto-note" role="status">{busy || error || (draft.id && !draft.hooks?.length
+            ? 'Save to review these previous instructions before enabling.'
+            : 'Save sends your instructions to the selected model for review.')}</div>
+          <footer>
+            {draft.id && <button disabled={!!busy} className="auto-delete" onClick={remove}>Delete</button>}
+            <button disabled={!!busy} onClick={close}>Cancel</button>
+            <button disabled={!!busy} className="primary" onClick={save}>Save</button>
+          </footer>
+        </div>
       </div>
+      {review && <Review rule={review.rule} accounts={accounts}
+        model={resolved.selection?.displayName || draft.familyId} busy={!!busy} error={error}
+        back={() => { setReview(null); setError('') }} confirm={confirm} />}
     </dialog>
   )
 }

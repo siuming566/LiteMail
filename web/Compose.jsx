@@ -144,6 +144,23 @@ export default function Compose({ id, initial, contacts, save, error, close }) {
     report(action === 'discard' ? 'Discarding…' : 'Saving…')
     writes.current = writes.current
       .then(async () => {
+        if (service && action === 'finish' && next.folder === 'Sent') {
+          report('Checking automation…')
+          const { warnings } = await service.api('automation/before-send', {
+            method: 'POST',
+            body: {
+              account: accountId(next.account),
+              to: next.to, cc: next.cc, subject: next.subject || '',
+              body: next.body, files: next.files.map(file => file.name),
+            },
+          })
+          if (warnings.length && !win().confirm(warnings.join('\n\n') + '\n\nSend anyway?')) {
+            finishing.current = false
+            freeze(false)
+            report('Send cancelled')
+            return
+          }
+        }
         const result = await save(
           { ...next, revision: revision.current },
           action,

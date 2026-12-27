@@ -201,15 +201,13 @@ On the machine running the LiteMail service, create `config/ai-cli.json` in the 
 
 The CLI runs with the mail service user's privileges and uses its own login and configuration. Use only executables and adapters you trust. Disable tools and shell access in the selected CLI where supported. LiteMail passes the prompt through stdin and starts the configured executable directly. Adapters for other CLI output formats belong in the local configuration.
 
-### AI Activities and AI Rules
+### AI Activities and Automation
 
 In mail service mode, **AI Activities** appears after Sent in Favourites with its own unread badge (even while paused). Reports are stored locally in SQLite and never synced to mail providers. Flagging, deleting and searching inside AI Activities affect local reports only; reply, forward, archive and move actions are hidden. Clicking a report's link opens the source message in the normal reader, with a **Back to AI Activities** button that restores report selection, scroll position and filters. If the source message is missing or moved, LiteMail shows **Message unavailable** with a scoped search option. A real IMAP folder named `AI Activity` under an account continues to work normally.
 
-Click the blue **Rules** button inside AI Activities to open the resizable rules editor. Select a Codex CLI, OpenAI-compatible, Anthropic, or Ollama model independently of chat and composer selections.
+Choose **Automation → New rule set**. Select mailboxes and a model, then describe the work in plain language. Save requests a review. Confirm stores the instructions and the proposed events with the switch in its displayed position. Existing instructions from the previous editor import paused for review.
 
-- **Save & review**: Saving persists the draft immediately and checks each line without sending any mailbox content to the provider. Inline feedback shows the interpretation, scope, next local run, folders, potential writes and provider data exposure. Invalid edits keep the previous active revision running.
-- **Preview & enable**: **Test** runs the same planner in read-only mode on a bounded sample (no flags, moves, folder creation or notifications). **Enable** activates the reviewed revision after explicit permission checks.
-- **Permissions & Trash**: Fresh installs start disabled. Moving likely spam to Trash requires explicit Trash permission and a calibrated spam policy; until calibrated, spam candidates stay in Inbox for review only. Protected work/update matches suppress automatic Ad and spam moves. Ordinary AI Assist chat restrictions remain unchanged.
-- **Data exposure**: Compilation sends only rule text and account metadata. At run time, semantic classification sends up to 2 KiB of plain text per message in batches of 20 (30-second timeout). Deterministic archive rules (`yearXXXX`) make zero model calls after compilation.
-- **Pause, offline & limits**: **Pause** cancels active model calls and queued work immediately, including during provider outages. Resuming establishes a fresh Inbox baseline without replaying mail received while paused. Defaults limit moves to 25 per account per run and 100 per account per day. Automation runs only while the mail service process is running.
-- **Recovery**: Remote moves record intent before mutation and confirmed destinations afterward. After a crash or restart, LiteMail reconciles pending effects against both folders and publishes one review report for uncertain operations instead of blindly retrying. Because database restores cannot undo remote moves, verify destinations using the logged links.
+- **When mail arrives** the model receives each new Inbox message individually, including up to 12,000 bytes of plain text. Initial sync establishes a baseline. Each applicable rule set runs separately.
+- **On a schedule** the service runs daily or on weekdays in the displayed time zone. The model can search the selected Inbox cache and read individual messages. Each search returns up to 30 matches.
+- **Before sending** the composer checks the draft with the selected model. You decide whether to continue if it raises a warning.
+- **Pause** stops new work and drops queued events for that set. Operations already submitted to the mail provider may complete. Check AI Activities for interrupted work. The service must be running for automation to execute.
