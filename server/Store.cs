@@ -40,6 +40,8 @@ sealed partial class Store(string root, IDataProtector protector) : IDisposable
                 endpoint TEXT NOT NULL, model TEXT NOT NULL, secret TEXT);
             CREATE TABLE IF NOT EXISTS ai_usage(day TEXT, model TEXT, requests INTEGER,
                 input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER, PRIMARY KEY(day,model));
+            CREATE TABLE IF NOT EXISTS ai_conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                account TEXT, updated INTEGER NOT NULL, created INTEGER NOT NULL, payload TEXT NOT NULL);
             UPDATE drafts SET state='uncertain' WHERE state='submitting';
             """);
     }

@@ -185,8 +185,28 @@ sealed partial class Imap(Account account)
         return folder;
     }
 
-    public async Task Change(Mail mail, Change change, CancellationToken ct)
+    static readonly HashSet<string> DestructiveFolderNames = new(StringComparer.OrdinalIgnoreCase)
     {
+        "Trash", "Deleted", "Deleted Items", "Deleted Messages", "Bin",
+        "Junk", "Spam", "Bulk", "Drafts"
+    };
+
+    internal static bool IsProtectedDestination(string? name, Account account)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        var trimmed = name.Trim();
+        if (DestructiveFolderNames.Contains(trimmed)) return true;
+        if (!string.IsNullOrWhiteSpace(account.Servers?.Trash) &&
+            trimmed.Equals(account.Servers.Trash.Trim(), StringComparison.OrdinalIgnoreCase))
+            return true;
+        var leaf = trimmed.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? trimmed;
+        return DestructiveFolderNames.Contains(leaf);
+    }
+
+    public async Task Change(Mail mail, Change change, CancellationToken ct, bool allowDestructive = true)
+    {
+        if (!allowDestructive && change.Folder is { } requested && IsProtectedDestination(requested, account))
+            throw new InvalidOperationException("Moving messages to Trash, Deleted, Junk, Spam or Drafts is blocked for AI Assist.");
         using var client = await Connect(ct);
         var map = await Map(client, ct);
         var folder = await Open(map, mail, FolderAccess.ReadWrite, ct);
@@ -203,6 +223,11 @@ sealed partial class Imap(Account account)
         await Set(MessageFlags.Flagged, change.Flagged);
         if (change.Folder is not { } destination || destination == mail.Folder) return;
         var target = await Target(client, map, destination, ct);
+        if (!allowDestructive && (target.Attributes.HasFlag(FolderAttributes.Trash) ||
+            target.Attributes.HasFlag(FolderAttributes.Junk) ||
+            target.Attributes.HasFlag(FolderAttributes.Drafts) ||
+            IsProtectedDestination(target.FullName, account)))
+            throw new InvalidOperationException("Moving messages to Trash, Deleted, Junk, Spam or Drafts is blocked for AI Assist.");
         if (target == folder) throw new InvalidOperationException();
         if (Gmail(client) && destination == "Archive" && mail.Folder == "Inbox")
             await folder.RemoveLabelsAsync(uid, [@"\Inbox"], true, ct);

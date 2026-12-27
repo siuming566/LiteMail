@@ -28,6 +28,20 @@ For public web research, review the displayed query for private information befo
 
 The composer footer shows the last request's input plus output tokens. Hover for the cached input and reasoning breakdown. **Settings → AI Assist** shows today's total (mail server time), all-time totals and usage by model. LiteMail stores daily counts per model in its database when Codex reports usage, including clarification responses and edits you undo. Tracking starts with this version and excludes other Codex activity. Token counts do not indicate remaining subscription quota.
 
+### Main-screen AI Assist chat
+
+In mail service mode, click **AI** in the main toolbar to show or hide the right-hand chat panel. The panel is lazy-loaded on first open, starts hidden, remembers its visibility and width (380 px default, resizable by dragging its left edge), and switches to an overlay on narrow windows. Hiding the panel keeps any running task active; reopening reconnects to the live progress stream.
+
+Use the free-form multiline box (**Enter** to submit, **Shift+Enter** for newline) to ask questions, search and read mail, inspect attachments, organise folders, archive/flag/mark messages, research public web information, or create and update unsent drafts. Sending, scheduling, deleting, discarding, purging, removing folders, and moving messages to Trash, Deleted, Junk, Spam or Drafts are permanently blocked in server code. Click evidence chips to jump to messages, open drafts in the composer, or download exported files.
+
+Local CLI profiles (`config/ai-cli.json`) are excluded from mailbox AI Assist because they may expose host tools outside LiteMail's permission boundary. **Settings → AI Assist → Save mailbox AI chat history locally** controls whether conversations persist in the local database (bounded to the 100 latest conversations) or stay in memory only. What reaches your chosen provider includes your instruction, captured view context (account, folder, selection, search query, local time/timezone), and any mail, contact, attachment, or web data retrieved by tools during that task.
+
+### Optional Docker execution environment
+
+LiteMail ships no bundled Python or background execution service and never starts Docker or pulls images automatically. All mailbox, draft, web, and text-file tasks work without Docker. When Docker is installed and running on the mail server host, open **Settings → AI Assist → Execution environment (optional Docker)** to build the reusable `litemail-runner:local` image once (from `docker/runner/Dockerfile`) and configure CPU, memory, workspace, timeout, and cleanup limits.
+
+When ready, `python` and `shell` tools run inside a per-task disposable Linux container with `--network none`, read-only root filesystem, non-root user, dropped capabilities, `no-new-privileges`, process limits, and bounded writable `/workspace`. No host folders, mail database, tokens, or Docker socket are mounted. Exported outputs are copied into LiteMail's managed output storage before the container is removed on completion, cancellation, error, or idle expiry. Inside a containerised LiteMail server, isolated execution remains disabled unless a separate runner is configured.
+
 ## Deployment choices
 
 Both options serve the same built UI at [http://127.0.0.1:8080](http://127.0.0.1:8080). Check [GET /health](http://127.0.0.1:8080/health) for status `ok` and mode `service`. Pick one instance per data root. Keep both modes on loopback. Service mode requires an access key.

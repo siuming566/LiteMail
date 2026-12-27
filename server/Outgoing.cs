@@ -78,6 +78,83 @@ sealed class Outgoing(Store store)
         return result;
     }
 
+    internal record DraftFile(string Name, string Type, byte[] Bytes);
+    internal record DraftSaveInput(
+        string Account,
+        string? Identity,
+        string To,
+        string Cc,
+        string Bcc,
+        string Subject,
+        string Body,
+        string? Html,
+        Mail? Quote,
+        int Revision,
+        DraftFile[]? Files);
+
+    // Strictly save-only draft persistence for mailbox AI Assist.
+    // Cannot set queued/submitting/discarded state or trigger delivery.
+    internal (bool Ok, string? Error, Mail? Mail, int StatusCode) SaveDraftOnly(Guid id, DraftSaveInput input)
+    {
+        var key = id.ToString();
+        var account = store.Accounts().SingleOrDefault(a => a.Id == input.Account);
+        if (account == null) return (false, "Draft account not found.", null, 400);
+        var identities = store.Identities(account);
+        var sender = input.Identity == null ? identities.SingleOrDefault(i => i.Default) :
+            identities.SingleOrDefault(i => i.Id == input.Identity);
+        if (sender == null) return (false, "Sender identity not found.", null, 400);
+        if (input.Revision < 0) return (false, "Invalid draft revision.", null, 400);
+
+        var files = input.Files ?? [];
+        if (files.Length > 20) return (false, "Too many draft attachments.", null, 400);
+        var parts = files.Select(f =>
+            new Part(Path.GetFileName((f.Name ?? "attachment").Replace('\\', '/')),
+                string.IsNullOrWhiteSpace(f.Type) ? "application/octet-stream" : f.Type,
+                f.Bytes.LongLength)).ToArray();
+
+        var mail = new Mail
+        {
+            Id = key,
+            Account = account.Id,
+            Identity = sender.Id,
+            Name = sender.Name,
+            From = sender.Email,
+            ReplyTo = sender.ReplyTo,
+            To = input.To ?? "",
+            Cc = input.Cc ?? "",
+            Bcc = input.Bcc ?? "",
+            Subject = (input.Subject ?? "").Replace("\r", " ").Replace("\n", " ").Trim(),
+            Body = input.Body ?? "",
+            Html = input.Html,
+            Quote = input.Quote,
+            Folder = "Drafts",
+            Date = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Files = parts,
+            Revision = checked(input.Revision + 1),
+            MessageId = MimeUtils.GenerateMessageId("litemail.local")
+        };
+
+        var saved = false;
+        store.Atomic(() =>
+        {
+            var old = store.Query("SELECT revision,state FROM drafts WHERE id=@0",
+                r => (revision: r.GetInt32(0), state: r.GetString(1)), key).SingleOrDefault();
+            if (old.revision != input.Revision || old.state is not (null or "draft")) return;
+            store.Exec("""
+                INSERT INTO drafts VALUES (@0,@1,'draft',@2,@3,@4,@5)
+                ON CONFLICT(id) DO UPDATE SET revision=@1,state='draft',account=@2,subject=@3,payload=@4,updated=@5
+                """, key, mail.Revision, mail.Account, mail.Subject, mail.Encode(), mail.Date);
+            store.Exec("DELETE FROM parts WHERE draft=@0", key);
+            for (int i = 0; i < files.Length; i++)
+                store.Exec("INSERT INTO parts VALUES(@0,@1,@2)", key, i, files[i].Bytes);
+            store.Save(mail);
+            saved = true;
+        });
+        return saved
+            ? (true, null, mail, 200)
+            : (false, "Draft changed or closed. Reload the draft before updating.", null, 409);
+    }
+
     static MimeMessage Build(Mail m, out List<MailboxAddress> recipients)
     {
         var msg = new MimeMessage { Subject = m.Subject, MessageId = m.MessageId, Date = DateTimeOffset.FromUnixTimeMilliseconds(m.Date) };

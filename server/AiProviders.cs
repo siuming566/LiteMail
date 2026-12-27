@@ -42,8 +42,223 @@ sealed class AiProviders(Store store, IDataProtector protector, string config)
         .. AiAssist.Models(),
         .. Profiles().Select(p => new AiAssist.Model(Prefix + p.Id,
             p.Name + " · " + p.Model + " · " + p.Endpoint, ["default"])),
-        .. Commands().Select(c => new AiAssist.Model(Prefix + c.Id, c.Name + " · Local CLI", ["default"]))
+        .. Commands().Select(c => new AiAssist.Model(Prefix + c.Id, c.Name + " · Local CLI", ["default"],
+            AgentCompatible: false,
+            AgentNote: "Local CLI profiles may expose host tools outside LiteMail's guardrails and are disabled for mailbox AI Assist."))
     ];
+
+    internal record AgentToolCall(string Id, string Name, JsonElement Arguments);
+    internal record AgentTurnResult(string? RawText, AgentToolCall[] ToolCalls, AiAssist.Usage? Usage, string? Error);
+    internal record AgentMessage(string Role, string? Content, AgentToolCall[]? ToolCalls = null, string? ToolCallId = null, string? Name = null);
+
+    internal bool IsAgentCompatible(string? model, out string? error)
+    {
+        error = null;
+        if (model?.StartsWith(Prefix, StringComparison.Ordinal) != true) return true;
+        if (!Guid.TryParse(model[Prefix.Length..], out var id))
+        {
+            error = "Invalid AI profile ID.";
+            return false;
+        }
+        if (Profiles().Any(p => p.Id == id)) return true;
+        if (Commands().Any(c => c.Id == id))
+        {
+            error = "Local CLI profiles are disabled in mailbox AI Assist because they may execute host tools outside LiteMail's permission boundary.";
+            return false;
+        }
+        error = "AI profile unavailable. Select another model.";
+        return false;
+    }
+
+    internal async Task<AgentTurnResult> CompleteAgentAsync(
+        string? model, string? effort, string systemPrompt, List<AgentMessage> messages,
+        object[] toolSchemas, bool useNativeTools, CancellationToken ct)
+    {
+        if (!IsAgentCompatible(model, out var compatError))
+            return new(null, [], null, compatError);
+
+        if (model?.StartsWith(Prefix, StringComparison.Ordinal) != true)
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                messages = messages.Select(m => new { role = m.Role, content = m.Content, name = m.Name })
+            }, Mail.Json);
+            var (text, usage, error) = await AiAssist.RunAgentAsync(systemPrompt, payload, ct, model, effort ?? "low", store);
+            return new(text, [], usage, error);
+        }
+
+        var id = Guid.Parse(model[Prefix.Length..]);
+        var profile = Profiles().Find(p => p.Id == id);
+        if (profile == null) return new(null, [], null, "AI profile unavailable.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        try
+        {
+            return profile.Kind == "ollama"
+                ? await AgentOllamaAsync(profile, systemPrompt, messages, timeout.Token)
+                : await AgentOpenAiAsync(profile, systemPrompt, messages, toolSchemas, useNativeTools, timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(null, [], null, ct.IsCancellationRequested ? "Cancelled." : "AI provider timed out.");
+        }
+        catch (HttpRequestException ex) when ((int?)ex.StatusCode is 401 or 403)
+        {
+            return new(null, [], null, "The provider rejected authentication. Check the API key and permissions.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or
+            System.Security.Cryptography.CryptographicException)
+        {
+            return new(null, [], null, "The AI provider request failed. Check endpoint and model settings.");
+        }
+    }
+
+    void RecordUsage(string model, JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) return;
+        long? Count(string key) => usage.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) && v >= 0 ? v : null;
+        var input = Count("prompt_tokens") ?? Count("input_tokens");
+        var output = Count("completion_tokens") ?? Count("output_tokens");
+        if (input == null || output == null) return;
+        var cached = Count("cached_input_tokens") ?? 0;
+        var reasoning = Count("reasoning_output_tokens") ?? 0;
+        store.Exec("""
+            INSERT INTO ai_usage VALUES(@0,@1,1,@2,@3,@4,@5)
+            ON CONFLICT(day,model) DO UPDATE SET requests=requests+1,
+                input=input+excluded.input, cached=cached+excluded.cached,
+                output=output+excluded.output, reasoning=reasoning+excluded.reasoning
+            """, DateTime.Today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            model, input.Value, cached, output.Value, reasoning);
+    }
+
+    static AiAssist.Usage? ParseUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object) return null;
+        long? Count(string key) => usage.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt64(out var v) && v >= 0 ? v : null;
+        var input = Count("prompt_tokens") ?? Count("input_tokens");
+        var output = Count("completion_tokens") ?? Count("output_tokens");
+        if (input == null || output == null) return null;
+        return new(input.Value, Count("cached_input_tokens") ?? 0, output.Value, Count("reasoning_output_tokens") ?? 0);
+    }
+
+    async Task<AgentTurnResult> AgentOpenAiAsync(Profile profile, string systemPrompt,
+        List<AgentMessage> messages, object[] toolSchemas, bool useNativeTools, CancellationToken ct)
+    {
+        var apiMessages = new List<object> { new { role = "system", content = systemPrompt } };
+        foreach (var m in messages)
+        {
+            if (m.Role == "tool")
+            {
+                apiMessages.Add(new { role = "tool", tool_call_id = m.ToolCallId ?? "call_0", content = m.Content ?? "" });
+            }
+            else if (m.Role == "assistant" && m.ToolCalls is { Length: > 0 })
+            {
+                apiMessages.Add(new
+                {
+                    role = "assistant",
+                    content = m.Content,
+                    tool_calls = m.ToolCalls.Select(tc => new
+                    {
+                        id = tc.Id,
+                        type = "function",
+                        function = new { name = tc.Name, arguments = tc.Arguments.GetRawText() }
+                    })
+                });
+            }
+            else
+            {
+                apiMessages.Add(new { role = m.Role, content = m.Content ?? "" });
+            }
+        }
+
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = profile.Model,
+            ["stream"] = false,
+            ["messages"] = apiMessages
+        };
+        if (useNativeTools && toolSchemas.Length > 0)
+            body["tools"] = toolSchemas;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, profile.Endpoint + "/chat/completions");
+        if (profile.Key != null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", protector.Unprotect(profile.Key));
+        request.Content = JsonContent.Create(body);
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode && useNativeTools && (int)response.StatusCode is 400 or 422)
+        {
+            return await AgentOpenAiAsync(profile, systemPrompt, messages, toolSchemas, useNativeTools: false, ct);
+        }
+        response.EnsureSuccessStatusCode();
+
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        using var json = JsonDocument.Parse(await Read(reader, ct));
+        var root = json.RootElement;
+        RecordUsage(profile.Name + " · " + profile.Model, root);
+        var usage = ParseUsage(root);
+        if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+            throw new JsonException();
+        var msg = choices[0].GetProperty("message");
+        var content = msg.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString()?.Trim() : null;
+        var calls = new List<AgentToolCall>();
+        if (msg.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var tc in tcs.EnumerateArray())
+            {
+                var id = tc.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString()! : Guid.NewGuid().ToString("N");
+                if (!tc.TryGetProperty("function", out var fn)) continue;
+                var name = fn.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString()! : "";
+                JsonElement args;
+                if (fn.TryGetProperty("arguments", out var argsEl))
+                {
+                    if (argsEl.ValueKind == JsonValueKind.String)
+                    {
+                        var raw = argsEl.GetString();
+                        using var parsed = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
+                        args = parsed.RootElement.Clone();
+                    }
+                    else args = argsEl.Clone();
+                }
+                else
+                {
+                    using var emptyDoc = JsonDocument.Parse("{}");
+                    args = emptyDoc.RootElement.Clone();
+                }
+                if (!string.IsNullOrWhiteSpace(name))
+                    calls.Add(new AgentToolCall(id, name, args));
+            }
+        }
+        return new(content, calls.ToArray(), usage, null);
+    }
+
+    async Task<AgentTurnResult> AgentOllamaAsync(Profile profile, string systemPrompt,
+        List<AgentMessage> messages, CancellationToken ct)
+    {
+        var apiMessages = new List<object> { new { role = "system", content = systemPrompt } };
+        foreach (var m in messages)
+            apiMessages.Add(new { role = m.Role == "tool" ? "user" : m.Role, content = m.Content ?? "" });
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = profile.Model,
+            ["stream"] = false,
+            ["format"] = "json",
+            ["messages"] = apiMessages
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, profile.Endpoint + "/api/chat");
+        if (profile.Key != null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", protector.Unprotect(profile.Key));
+        request.Content = JsonContent.Create(body);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        using var json = JsonDocument.Parse(await Read(reader, ct));
+        var root = json.RootElement;
+        if (!root.TryGetProperty("message", out var msg) || !msg.TryGetProperty("content", out var c) || c.ValueKind != JsonValueKind.String)
+            throw new JsonException();
+        return new(c.GetString()?.Trim(), [], null, null);
+    }
 
     public void Map(WebApplication app)
     {

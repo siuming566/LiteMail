@@ -4,6 +4,7 @@ const defaults = [21.8, 55.5]
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 
 export function Panes({ children }) {
+  const containerRef = useRef(null)
   const [width, resize] = useState(window.innerWidth)
   const [sizes, setSizes] = useState(() => {
     try {
@@ -20,9 +21,18 @@ export function Panes({ children }) {
     return defaults
   })
   useEffect(() => {
-    const measure = () => resize(window.innerWidth)
-    window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    const el = containerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') {
+      const measure = () => resize(window.innerWidth)
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width
+      if (w > 0) resize(w)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [])
   const px = width / 100
   const first = clamp(sizes[0] * px, 190, width - 590)
@@ -69,6 +79,7 @@ export function Panes({ children }) {
   }
   return (
     <div
+      ref={containerRef}
       className="workspace"
       style={{ '--folders': first + 'px', '--list': second - first + 'px' }}
     >

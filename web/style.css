@@ -246,11 +246,19 @@ footer,
   right: 0;
   left: auto;
 }
+.main-area {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
 .workspace {
   display: grid;
   grid-template-columns: var(--folders) var(--list) minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
   flex: 1;
+  position: relative;
 }
 aside,
 article,

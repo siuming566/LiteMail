@@ -1,4 +1,5 @@
 import AiProfiles from './AiProfiles'
+import AiExecutionSettings from './AiExecutionSettings'
 import React, { useEffect, useRef, useState } from 'react'
 import { Sparkles, X } from 'lucide-react'
 
@@ -11,7 +12,12 @@ export function defaults() {
       return JSON.parse(saved) ?? {}
     } catch {}
   }
-  return { model: 'gpt-6.1-terra', effort: 'low', include: true }
+  return {
+    model: 'gpt-6.1-terra',
+    effort: 'low',
+    include: true,
+    persistHistory: true,
+  }
 }
 
 export function useModels(service, enabled, revision = 0) {
@@ -45,6 +51,7 @@ export function resolveOptions(models, options) {
       ? options.effort
       : model.efforts[0],
     include: options.include ?? true,
+    persistHistory: options.persistHistory ?? true,
   }
 }
 export function ModelFields({
@@ -275,10 +282,23 @@ export function AiForm({ service, close }) {
           />{' '}
           Include conversation by default
         </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={value.persistHistory !== false}
+            onChange={(e) =>
+              setValue({ ...value, persistHistory: e.target.checked })
+            }
+          />{' '}
+          Save mailbox AI chat history locally
+        </label>
         <small>
           The selected provider receives draft fields including Bcc, matching
-          contacts and any included conversation.
+          contacts and any included conversation. In mailbox AI Assist, the
+          provider receives your instruction, context metadata, and content
+          retrieved by tools during that task.
         </small>
+        <AiExecutionSettings service={service} />
         <UsageSummary service={service} />
         <small>
           Enter for a new line · Ctrl+Enter to apply

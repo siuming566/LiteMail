@@ -68,7 +68,7 @@ static class AiAssist
         return new("codex");
     }
 
-    internal record Model(string Id, string Name, string[] Efforts);
+    internal record Model(string Id, string Name, string[] Efforts, bool AgentCompatible = true, string? AgentNote = null);
     record Cache(Entry[]? models);
     record Entry(string? slug, string? display_name, string? visibility, Level[]? supported_reasoning_levels);
     record Level(string? effort);
@@ -180,6 +180,68 @@ static class AiAssist
             return Results.BadRequest(new { error = "Model or effort unavailable. Reopen AI Assist to refresh." });
 
         return await Run(Prompt, json, aborted, model, effort, store, false);
+    }
+
+    internal static async Task<(string? Message, Usage? Tokens, string? Error)> RunAgentAsync(
+        string prompt, string json, CancellationToken aborted, string? model, string effort, Store store)
+    {
+        effort = string.IsNullOrWhiteSpace(effort) ? "low" : effort;
+        if (string.IsNullOrEmpty(model) ? effort != "low" :
+            !Models().Any(m => m.Id == model && m.Efforts.Contains(effort)))
+            return (null, null, "Model or effort unavailable.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+        timeout.CancelAfter(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        var start = Launcher();
+        start.WorkingDirectory = Path.GetTempPath();
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
+        start.StandardInputEncoding = new UTF8Encoding(false);
+        start.StandardOutputEncoding = Encoding.UTF8;
+        // Keep Codex strictly read-only with host tools and web search disabled for agent sessions.
+        string[] args = [
+            "exec", "--json", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+            "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "apps",
+            "--disable", "multi_agent", "--disable", "skill_search",
+            "-c", "web_search=\"disabled\"", "-c", $"model_reasoning_effort=\"{effort}\""
+        ];
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        if (!string.IsNullOrEmpty(model))
+        {
+            start.ArgumentList.Add("--model");
+            start.ArgumentList.Add(model);
+        }
+        start.ArgumentList.Add("-");
+        start.Environment.Remove("LITEMAIL_TOKEN");
+        start.Environment.Remove("LITEMAIL_DATA_DIR");
+        using var process = new Process { StartInfo = start };
+        try
+        {
+            process.Start();
+            using var stop = ct.Register(() =>
+            {
+                try { if (!process.HasExited) process.Kill(true); }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
+            });
+            var output = process.StandardOutput.ReadToEndAsync(ct);
+            var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            await process.StandardInput.WriteLineAsync((prompt + "\n" + json).AsMemory(), ct);
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(ct);
+            await errors;
+            if (process.ExitCode != 0)
+                return (null, null, "Codex failed. Check your CLI version and login on the mail server.");
+            var (message, usage, _) = ReadEvents(await output, store, string.IsNullOrEmpty(model) ? "Codex default" : model);
+            if (message == null) return (null, usage, "Codex returned no message.");
+            return (message, usage, null);
+        }
+        catch (System.ComponentModel.Win32Exception) { return (null, null, "Install Codex CLI or set LITEMAIL_CODEX to its executable path."); }
+        catch (OperationCanceledException) { return (null, null, aborted.IsCancellationRequested ? "Cancelled." : "AI request timed out."); }
+        catch (JsonException) { return (null, null, "Invalid Codex response."); }
+        catch (IOException) { return (null, null, "Could not communicate with Codex."); }
     }
 
     static async Task<IResult> Run(string prompt, string json, CancellationToken aborted,

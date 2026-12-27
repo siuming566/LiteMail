@@ -515,4 +515,198 @@ sealed class Mailbox(Store store, Outgoing outgoing, string data, bool test) : B
         }
         finally { gate.Release(); }
     }
+
+    // --- Narrow, safe helpers for mailbox AI Assist ---
+    internal List<Account> AgentAccounts() =>
+        store.Accounts().Where(a => a.Test == test && a.Enabled && a.Secret.Length > 0).ToList();
+
+    internal Account? AgentAccount(string? id) =>
+        string.IsNullOrWhiteSpace(id) ? null :
+        store.Accounts().SingleOrDefault(a => a.Id == id && a.Test == test);
+
+    internal string[] AgentFolders(string accountId)
+    {
+        var standard = new[] { "Inbox", "Sent", "Drafts", "Flagged", "Archive" };
+        var custom = store.Folders(accountId)
+            .Where(f => !f.Equals("Trash", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Equals("Deleted", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Equals("Deleted Items", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Equals("Bin", StringComparison.OrdinalIgnoreCase));
+        return standard.Concat(custom).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal Dictionary<string, string> AgentContacts(string? accountId) => store.Contacts(accountId);
+
+    internal (Mail[] Messages, bool More) AgentSearch(string? accountId, string? folder, string? q,
+        bool? unread, string? sort, int offset = 0, int limit = 20)
+    {
+        limit = Math.Clamp(limit, 1, 50);
+        offset = Math.Max(0, offset);
+        var terms = (q ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var order = sort switch
+        {
+            "By sender" => "sender COLLATE NOCASE",
+            "Oldest first" => "stamp",
+            _ => "stamp DESC"
+        };
+        var scope = terms.Length > 0
+            ? "rowid IN (SELECT rowid FROM search WHERE search MATCH @3)"
+            : folder == "Flagged"
+                ? "flagged AND folder<>'Trash'"
+                : string.IsNullOrWhiteSpace(folder) ? "folder<>'Trash'" : "folder=@0";
+        var match = string.Join(" ", terms.Select(t => "\"" + t.Replace("\"", "\"\"") + "\"*"));
+        var dedup = terms.Length > 0 || folder == "Flagged"
+            ? "GROUP BY account,coalesce(gmail,id) HAVING max(stamp) IS NOT NULL" : "";
+        var rows = store.Query($"""
+            SELECT summary, (SELECT substr(body,1,512) FROM search WHERE search.rowid=messages.rowid)
+            FROM messages WHERE {scope} AND (@1='' OR account=@1) AND (@2=0 OR unread)
+            {dedup} ORDER BY {order},id LIMIT @5 OFFSET @4
+            """, r => Mail.Parse(r.GetString(0)) with
+            {
+                Preview = r.IsDBNull(1) ? null : MailText.Preview(r.GetString(1))
+            }, folder ?? "", accountId ?? "", unread ?? false, match, offset, limit + 1);
+        return (rows.Take(limit).ToArray(), rows.Count > limit);
+    }
+
+    internal Mail? AgentPeekMessage(string id) => store.Find(id);
+
+    internal async Task<Mail?> AgentReadMessage(string id, CancellationToken ct)
+    {
+        var mail = store.Find(id);
+        if (mail == null) return null;
+        if (mail.Body != null || mail.Html != null)
+        {
+            var preview = MailText.Repair(mail);
+            if (!ReferenceEquals(preview, mail))
+                store.Atomic(() =>
+                {
+                    if (store.Find(id) is { } current && current.Html == mail.Html)
+                        store.Save(current with { Html = preview.Html, Body = preview.Body });
+                });
+            return preview;
+        }
+        var fetched = await new Imap(Active(mail.Account)).Read(mail, null, null, ct);
+        store.Atomic(() =>
+        {
+            if (store.Find(id) is { } current)
+                store.Save(current with { Body = fetched.Body, Html = fetched.Html });
+        });
+        return fetched;
+    }
+
+    internal async Task<(Part? Part, byte[]? Bytes, string? Error)> AgentReadAttachment(string id, int index, CancellationToken ct)
+    {
+        var mail = store.Find(id);
+        if (mail == null || index < 0 || index >= mail.Files.Length)
+            return (null, null, "Attachment not found.");
+        var file = mail.Files[index];
+        if (file.Size > AiConversations.MaxFileBytes)
+            return (file, null, $"Attachment exceeds {AiConversations.MaxFileBytes / (1024 * 1024)} MB limit.");
+        if (mail.Folder == "Drafts")
+        {
+            var bytes = (byte[]?)store.Value("SELECT bytes FROM parts WHERE draft=@0 AND position=@1", id, index);
+            return bytes == null ? (file, null, "Draft attachment missing.") : (file, bytes, null);
+        }
+        var path = Path.Combine(AttachmentDirectory(mail.Account), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(id + "-" + index))));
+        if (!File.Exists(path))
+        {
+            var temp = path + "." + Guid.NewGuid() + ".tmp";
+            try
+            {
+                await using (var stream = File.Create(temp))
+                    await new Imap(Active(mail.Account)).Read(mail, index, stream, ct);
+                try { File.Move(temp, path); } catch (IOException) when (File.Exists(path)) { }
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+        var info = new FileInfo(path);
+        if (info.Length > AiConversations.MaxFileBytes)
+            return (file, null, $"Attachment exceeds {AiConversations.MaxFileBytes / (1024 * 1024)} MB limit.");
+        return (file, await File.ReadAllBytesAsync(path, ct), null);
+    }
+
+    internal async Task<(bool Ok, string? Error)> AgentUpdateMessage(string id, bool? unread, bool? flagged, string? folder, CancellationToken ct)
+    {
+        var original = store.Find(id);
+        if (original == null) return (false, "Message not found.");
+        if (original.Folder == "Drafts") return (false, "Cannot move or modify drafts with mailbox organization tools.");
+        var account = store.Accounts().SingleOrDefault(a => a.Id == original.Account && a.Test == test);
+        if (account == null || !account.Enabled) return (false, "Account unavailable.");
+        if (folder != null && Imap.IsProtectedDestination(folder, account))
+            return (false, "Blocked: AI Assist cannot move messages to Trash, Deleted, Junk, Spam or Drafts.");
+        var gate = Gate(original.Account);
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (store.Find(id) is not { } mail) return (false, "Message no longer exists.");
+            await new Imap(Active(mail.Account)).Change(mail, new Change(unread, flagged, folder), ct, allowDestructive: false);
+            if (folder != null && folder != mail.Folder)
+            {
+                store.Exec("DELETE FROM messages WHERE id=@0", id);
+                Refresh(mail.Account);
+            }
+            else store.Atomic(() =>
+            {
+                var copies = mail.GmailId == null ? [mail] : store.Query(
+                    "SELECT summary FROM messages WHERE account=@0 AND gmail=@1",
+                    r => Mail.Parse(r.GetString(0)), mail.Account, mail.GmailId);
+                foreach (var copy in copies)
+                    store.Save(copy with { Unread = unread ?? copy.Unread, Flagged = flagged ?? copy.Flagged });
+            });
+            return (true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task<(bool Ok, string? Error)> AgentCreateFolder(string accountId, string folderName, CancellationToken ct)
+    {
+        var account = store.Accounts().SingleOrDefault(a => a.Id == accountId && a.Test == test && a.Enabled);
+        if (account == null) return (false, "Account unavailable.");
+        if (Imap.IsProtectedDestination(folderName, account))
+            return (false, "Blocked: cannot create a reserved or destructive folder name.");
+        var gate = Gate(account.Id);
+        await gate.WaitAsync(ct);
+        try
+        {
+            await new Imap(account).Create(folderName.Trim(), ct);
+            Refresh(account.Id);
+            return (true, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal (int Revision, string State, Mail? Mail) AgentGetDraft(string id)
+    {
+        var row = store.Query("SELECT revision,state,payload FROM drafts WHERE id=@0",
+            r => (rev: r.GetInt32(0), state: r.GetString(1), payload: r.IsDBNull(2) ? null : r.GetString(2)), id)
+            .SingleOrDefault();
+        if (row.state == null) return (0, "", null);
+        return (row.rev, row.state, row.payload == null ? null : Mail.Parse(row.payload));
+    }
+
+    internal Outgoing.DraftFile[] AgentGetDraftFiles(string id, Mail draft)
+    {
+        var list = new List<Outgoing.DraftFile>();
+        for (int i = 0; i < draft.Files.Length; i++)
+        {
+            if (store.Value("SELECT bytes FROM parts WHERE draft=@0 AND position=@1", id, i) is byte[] bytes)
+                list.Add(new Outgoing.DraftFile(draft.Files[i].Name, draft.Files[i].Type, bytes));
+        }
+        return list.ToArray();
+    }
+
+    internal (bool Ok, string? Error, Mail? Mail, int StatusCode) AgentSaveDraft(Guid id, Outgoing.DraftSaveInput input) =>
+        outgoing.SaveDraftOnly(id, input);
+
+    internal SenderIdentity[] AgentIdentities(Account account) => store.Identities(account);
+    internal void AgentRefresh(string? accountId = null) => Refresh(accountId);
 }

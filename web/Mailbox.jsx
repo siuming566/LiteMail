@@ -66,7 +66,7 @@ function client(token) {
       throw new Error('No draft receipt')
     return receipt
   }
-  return { api, detail, save }
+  return { api, detail, save, stream: request }
 }
 
 export function Login({ connect }) {

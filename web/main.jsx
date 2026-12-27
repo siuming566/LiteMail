@@ -1,5 +1,13 @@
 import { useTheme } from './useTheme.js'
-import React, { useEffect, useRef, useState } from 'react'
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import { get, set } from 'idb-keyval'
 import {
@@ -46,6 +54,8 @@ import { SaveAll } from './AttachmentExport'
 import { Body } from './MessageBody'
 import Drop from './Drop'
 import './style.css'
+
+const AiChat = lazy(() => import('./AiChat'))
 
 document.documentElement.dataset.theme =
   localStorage.getItem('theme') || 'light'
@@ -159,6 +169,17 @@ function App({ initial, service, records = [], test }) {
     [collapsed, collapse] = useState([])
   const { write, render } = useComposeWindows(flash)
   const [context, menu] = useState(null)
+  const [aiOpen, setAiOpen] = useState(
+    () => !!service && localStorage.getItem('aiChatOpen') === 'true',
+  )
+  const [aiLoaded, setAiLoaded] = useState(
+    () => !!service && localStorage.getItem('aiChatOpen') === 'true',
+  )
+  const [aiWidth, setAiWidth] = useState(() => {
+    const saved = Number(localStorage.getItem('aiChatWidth'))
+    return Number.isFinite(saved) && saved >= 300 && saved <= 640 ? saved : 380
+  })
+  const [aiRunning, setAiRunning] = useState(false)
   const [notice, notify] = useState(''),
     [error, fail] = useState(false),
     [pane, view] = useState('list')
@@ -658,6 +679,78 @@ function App({ initial, service, records = [], test }) {
     window.chrome?.webview?.postMessage(dark ? 'theme:dark' : 'theme:light')
     setAppearance({})
   }, [dark])
+  const aiContext = useMemo(
+    () => ({
+      account: account >= 0 ? remote.records[account]?.id || null : null,
+      folder,
+      selectedIds: selected.length ? selected : current?.id ? [current.id] : [],
+      searchQuery: q || null,
+      unreadOnly: unread,
+      sort,
+    }),
+    [account, remote.records, folder, selected, current?.id, q, unread, sort],
+  )
+  const handleAiAction = useCallback(
+    async (action) => {
+      if (!service || !action?.kind) return
+      if (action.kind === 'refresh') {
+        remote.refresh()
+        return
+      }
+      if (action.kind === 'open_folder' && action.folder) {
+        const idx = action.account
+          ? remote.records.findIndex((r) => r.id === action.account)
+          : account
+        go(idx, action.folder)
+        return
+      }
+      if (action.kind === 'show_results') {
+        if (action.folder) {
+          const idx = action.account
+            ? remote.records.findIndex((r) => r.id === action.account)
+            : -1
+          choose(idx)
+          open(action.folder)
+        }
+        search(action.query || '')
+        select(null)
+        view('list')
+        return
+      }
+      if (action.kind === 'show_mail' && action.messageId) {
+        if (action.account) {
+          const idx = remote.records.findIndex((r) => r.id === action.account)
+          if (idx >= 0) choose(idx)
+        }
+        if (action.folder) open(action.folder)
+        search('')
+        select(action.messageId)
+        setSelected([action.messageId])
+        view('reader')
+        return
+      }
+      if (action.kind === 'open_draft' && action.draftId) {
+        try {
+          const draftMail = await service.detail(action.draftId)
+          const idx = remote.records.findIndex((r) => r.id === draftMail.account)
+          write({ ...draftMail, account: Math.max(0, idx) })
+        } catch (e) {
+          flash(e.message || 'Could not open draft')
+        }
+      }
+    },
+    [service, remote, account, write],
+  )
+  const toggleAi = () => {
+    const next = !aiOpen
+    setAiOpen(next)
+    if (next) setAiLoaded(true)
+    localStorage.setItem('aiChatOpen', next ? 'true' : 'false')
+  }
+  const resizeAi = (next) => {
+    setAiWidth(next)
+    localStorage.setItem('aiChatWidth', String(Math.round(next)))
+  }
   return (
     <Mailbox.Provider value={{ ...identity, dark }}>
       <main className={pane}>
@@ -773,13 +866,26 @@ function App({ initial, service, records = [], test }) {
           </button>
           <i />
           <button
-            className="placeholder"
-            disabled
-            title="AI · Coming later"
+            className={
+              service
+                ? 'ai-toggle' + (aiOpen ? ' active' : '')
+                : 'placeholder'
+            }
+            disabled={!service}
+            aria-pressed={service ? aiOpen : undefined}
+            title={
+              service
+                ? aiOpen
+                  ? 'Hide AI Assist'
+                  : 'Show AI Assist'
+                : 'AI · Coming later'
+            }
             aria-label="AI"
+            onClick={toggleAi}
           >
             <Sparkle />
             <span>AI</span>
+            {aiRunning && !aiOpen && <span className="ai-toggle-dot" />}
           </button>
           <button
             className={service ? '' : 'placeholder'}
@@ -791,7 +897,8 @@ function App({ initial, service, records = [], test }) {
             <Settings />
           </button>
         </div>
-        <Panes>
+        <div className="main-area">
+          <Panes>
           <aside>
             <button className="section" onClick={() => favourites(!fav)}>
               {fav ? <ChevronDown /> : <ChevronRight />}Favourites
@@ -1106,7 +1213,25 @@ function App({ initial, service, records = [], test }) {
               <p className="empty">No message selected</p>
             )}
           </article>
-        </Panes>
+          </Panes>
+          {service && aiLoaded && (
+            <Suspense fallback={null}>
+              <AiChat
+                service={service}
+                visible={aiOpen}
+                width={aiWidth}
+                onResize={resizeAi}
+                onHide={() => {
+                  setAiOpen(false)
+                  localStorage.setItem('aiChatOpen', 'false')
+                }}
+                context={aiContext}
+                onUiAction={handleAiAction}
+                onRunning={setAiRunning}
+              />
+            </Suspense>
+          )}
+        </div>
         <footer>
           <small>
             {service ? accounts.length + ' accounts' : '5 sample accounts'}
