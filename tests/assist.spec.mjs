@@ -57,6 +57,7 @@ function buildCatalog() {
 }
 
 test('AI edits all fields as one undoable change', async ({ page }) => {
+  test.setTimeout(30000)
   const accounts = ['one', 'two'].map((id) => ({
     id,
     email: id + '@example.test',

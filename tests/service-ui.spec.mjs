@@ -109,6 +109,10 @@ test('service login, protected reply and durable save acknowledgement', async ({
       })
     if (path === 'messages/one/parts/0')
       return route.fulfill({ body: 'example' })
+    if (path === 'automation/before-send') {
+      expect(request.postDataJSON().account).toBe(account.id)
+      return route.fulfill({ json: { warnings: [] } })
+    }
     if (path.startsWith('drafts/')) {
       writes.push(request.postDataBuffer().toString())
       if (writes.length === 1) return route.fulfill({ status: 503 })
