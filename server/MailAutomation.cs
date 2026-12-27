@@ -1,3 +1,4 @@
+using Cronos;
 using System.Text.Json;
 using System.Collections.Concurrent;
 
@@ -12,7 +13,8 @@ sealed partial class MailAutomation : BackgroundService
     static string Encode(object value) => JsonSerializer.Serialize(value, Mail.Json);
     static T Decode<T>(string json) => JsonSerializer.Deserialize<T>(json, Mail.Json) ?? throw new JsonException();
 
-    record Hook(string Event, string Instruction, string[] Tools, string? Frequency, string? Time, string[]? Folders);
+    record Hook(string Event, string Instruction, string[] Tools, string? Frequency, string? Time, string[]? Folders,
+        string? Cron = null, string? ScheduleLabel = null, long? NextUtc = null);
     record Plan(string? Name, Hook[]? Hooks, string? Question);
     record Rule(string Id, string Name, string Text, string[] Accounts, string ConnectionId, string FamilyId,
         string? Effort, string Timezone, bool Enabled, int Version, long ProviderVersion, Hook[] Hooks);
@@ -87,8 +89,25 @@ sealed partial class MailAutomation : BackgroundService
                 store.Exec("INSERT INTO mail_timers VALUES(@0,@1,@2)", rule.Id, i, Next(rule, rule.Hooks[i]));
     }
 
-    static long Next(Rule rule, Hook hook) => AutomationSchedule.ComputeNextOccurrence(hook.Frequency!, hook.Time!,
-        AutomationSchedule.ResolveTimeZone(rule.Timezone), DateTimeOffset.UtcNow).NextUtc.ToUnixTimeMilliseconds();
+    // Existing daily and weekday rules keep their saved time zone and next due time.
+    static string Expression(Hook hook)
+    {
+        if (!string.IsNullOrWhiteSpace(hook.Cron)) return hook.Cron;
+        if (hook.Frequency is not ("daily" or "weekdays") ||
+            !AutomationSchedule.TryParseLocalTime(hook.Time, out var time))
+            throw new InvalidOperationException("Specify a recurring schedule with a time of day.");
+        return $"{time.Minute} {time.Hour} * * {(hook.Frequency == "daily" ? "*" : "1-5")}";
+    }
+
+    static long Next(Rule rule, Hook hook)
+    {
+        var cron = Expression(hook);
+        if (cron.Length > 200 || !CronExpression.TryParse(cron, out var expression))
+            throw new InvalidOperationException("The model returned an invalid schedule. Please specify the days and time.");
+        var zone = AutomationSchedule.ResolveTimeZone(rule.Timezone);
+        return expression.GetNextOccurrence(DateTimeOffset.UtcNow, zone)?.ToUnixTimeMilliseconds()
+            ?? throw new InvalidOperationException("This schedule has no future occurrence.");
+    }
 
     static IResult Error(string error) => Results.BadRequest(new { error });
     static IResult Conflict() => Results.Conflict(new { error = "This rule set changed. Reopen Automation." });
@@ -121,6 +140,7 @@ sealed partial class MailAutomation : BackgroundService
             }
             result = Results.Ok(Rules());
         });
+        if (result is IStatusCodeHttpResult { StatusCode: 200 }) Wake();
         return result;
     }
 
@@ -128,9 +148,12 @@ sealed partial class MailAutomation : BackgroundService
         Translate the user's instructions into events. Return JSON only:
         {"name":"short title","hooks":[{"event":"arrival","instruction":"...","tools":["move"],"folders":["Ad"]}],"question":null}
         Use the user's language. Keep every condition and exception. Combine all instructions for the same event/time.
-        arrival: one new Inbox message. schedule: add frequency daily or weekdays and time HH:mm (24 hour local).
-        For example, a daily briefing at 5pm is exactly one hook:
-        {"event":"schedule","frequency":"daily","time":"17:00","instruction":"Summarize the day's Inbox mail in AI Activities.","tools":["search","read","report"]}
+        arrival: one new Inbox message. schedule: provide cron (five Cronos fields: minute hour day-of-month month day-of-week)
+        and scheduleLabel (plain-language recurrence and time in the user's language). Use local wall time in the supplied timezone.
+        Support intervals, weekly, monthly and annual patterns. Monday 8am is "0 8 * * 1", every 30 minutes is "*/30 * * * *",
+        last day of the month at 6pm is "0 18 L * *". Never approximate a one-off request as recurring.
+        Example for a daily briefing at 5pm:
+        {"event":"schedule","cron":"0 17 * * *","scheduleLabel":"Every day at 5 PM","instruction":"Summarize the day's Inbox mail in AI Activities.","tools":["search","read","report"]}
         Use these exact field names and tool identifiers. A briefing without further details means an Inbox summary.
         beforeSend: check a single draft, only tool warn. Other events support flag, markRead, markUnread, move,
         createFolder and report (local AI Activities). For schedule also allow search and read scoped to the selected Inbox.
@@ -147,13 +170,6 @@ sealed partial class MailAutomation : BackgroundService
             return h.Tools.SequenceEqual(["warn"]) ? null : "Before sending only supports warnings.";
         if (h.Event is not ("arrival" or "schedule"))
             return $"The model returned an unknown event ‘{h.Event}’.";
-        if (h.Event == "schedule")
-        {
-            if (h.Frequency is not ("daily" or "weekdays"))
-                return $"The model returned ‘{h.Frequency}’. Schedules support daily or weekdays.";
-            if (!AutomationSchedule.TryParseLocalTime(h.Time, out _))
-                return $"The model returned an invalid local time ‘{h.Time}’.";
-        }
         foreach (var tool in h.Tools)
             if (tool is not ("flag" or "markRead" or "markUnread" or "move" or "createFolder" or "report")
                 && !(h.Event == "schedule" && tool is "search" or "read"))
@@ -169,6 +185,7 @@ sealed partial class MailAutomation : BackgroundService
     {
         if (hook == null) throw new InvalidOperationException("The model returned an empty event.");
         if (hook.Tools == null) throw new InvalidOperationException("The model omitted the tool list.");
+        hook = hook with { NextUtc = null };
         var tools = hook.Tools.Distinct().ToArray();
         if (hook.Event?.Trim().Equals("schedule", StringComparison.OrdinalIgnoreCase) != true)
             return hook with { Tools = tools };
@@ -176,7 +193,8 @@ sealed partial class MailAutomation : BackgroundService
         if (TimeOnly.TryParseExact(time, ["H:mm", "HH:mm", "h:mm tt", "htt", "h tt", "h:mmtt"],
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var local))
             time = local.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-        return hook with { Event = "schedule", Time = time, Frequency = hook.Frequency?.Trim().ToLowerInvariant(), Tools = tools };
+        var schedule = hook with { Event = "schedule", Time = time, Frequency = hook.Frequency?.Trim().ToLowerInvariant(), Tools = tools };
+        return schedule with { Cron = Expression(schedule).Trim() };
     }
 
     async Task<IResult> ReviewAsync(Rule draft, CancellationToken ct)
@@ -195,7 +213,7 @@ sealed partial class MailAutomation : BackgroundService
             var hooks = plan.Hooks.Select(Normalize).DistinctBy(h => Encode(h)).ToArray();
             foreach (var hook in hooks)
                 if (ValidateHook(hook) is string problem) return Error(problem);
-            if (hooks.GroupBy(h => h.Event == "schedule" ? h.Frequency + h.Time : h.Event).Any(g => g.Count() > 1))
+            if (hooks.GroupBy(h => h.Event == "schedule" ? h.Cron : h.Event).Any(g => g.Count() > 1))
                 return Error("The model split one event into conflicting instructions. Try saving again.");
             foreach (var folder in hooks.SelectMany(h => h.Folders ?? []))
                 if (draft.Accounts.Any(id => Imap.IsProtectedDestination(folder, mailbox.AgentAccount(id)!)))
@@ -203,10 +221,12 @@ sealed partial class MailAutomation : BackgroundService
             var name = string.IsNullOrWhiteSpace(draft.Name) ? plan.Name : draft.Name;
             var rule = draft with { Name = string.IsNullOrWhiteSpace(name) ? "New rule set" : name.Trim(),
                 Hooks = hooks, ProviderVersion = model.ConnectionRevision, Id = draft.Version == 0 ? Id() : draft.Id };
+            var preview = rule with { Hooks = hooks.Select(h => h.Event == "schedule"
+                ? h with { NextUtc = Next(rule, h) } : h).ToArray() };
             foreach (var pair in reviews.Where(p => p.Value.Expires < Now)) reviews.TryRemove(pair.Key, out _);
             var token = Id();
             reviews[token] = new(rule, Now + 900000);
-            return Results.Ok(new { token, rule });
+            return Results.Ok(new { token, rule = preview });
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return Error(ex.Message); }
     }
@@ -224,6 +244,7 @@ sealed partial class MailAutomation : BackgroundService
             Write(rule with { Version = rule.Version + 1 });
             result = Results.Ok(Rules());
         });
+        if (result is IStatusCodeHttpResult { StatusCode: 200 }) Wake();
         return result;
     }
 

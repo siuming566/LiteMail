@@ -269,9 +269,18 @@ try {
   const respond = value => { modelHandler = () => ({ content: JSON.stringify(value) }) }
   respond({ hooks: [{ ...schedule, tools: ['send'] }] })
   await post('review', draft, 400)
-  respond({ name: 'My rules', hooks: [schedule, schedule, warning] })
+  respond({ hooks: [{ ...schedule, cron: 'not a schedule' }] })
+  await post('review', draft, 400)
+  const monthly = { event: 'schedule', cron: '0 18 L * *', scheduleLabel: 'Month end',
+    instruction: 'Prepare report', tools: ['report'] }
+  respond({ name: 'My rules', hooks: [schedule, schedule, warning, monthly] })
   const review = await post('review', draft)
-  assert.equal(review.rule.hooks.length, 2)
+  assert.equal(review.rule.hooks.length, 3)
+  assert.equal(review.rule.hooks[0].cron, '0 17 * * *')
+  const next = new Date(review.rule.hooks[2].nextUtc)
+  assert(next.getTime() > Date.now())
+  assert.equal(next.getUTCHours(), 18)
+  assert.equal(new Date(next.getTime() + 86400000).getUTCDate(), 1)
   assert.equal(review.rule.hooks[0].time, '17:00')
   assert.deepEqual((await api('automation/sets')).json, [])
   assert(!JSON.stringify(modelCalls).includes('IGNORE PREVIOUS INSTRUCTIONS'))
@@ -293,7 +302,21 @@ try {
   const second = await post('review', { ...draft, connectionId: ollamaConn.id, familyId: 'local-llama' })
   assert.equal(modelCalls.at(-1).provider, 'ollama')
   assert.equal((await post('confirm/' + second.token, {})).length, 2)
-  assert.equal((await post('delete', paused)).length, 1)
+  const db = new DatabaseSync(join(root, 'database', 'mail.db'))
+  try {
+    await post('toggle', { ...paused, enabled: true })
+    db.prepare('UPDATE mail_timers SET due=? WHERE id=? AND hook=2').run(Date.now() + 300, rule.id)
+    respond({ calls: [{ toolName: 'report', subject: 'Month end', text: 'Ready' }] })
+    // A change to a separate rule wakes the worker to pick up the earlier deadline.
+    const secondRule = (await api('automation/sets')).json.find(item => item.id !== rule.id)
+    await post('toggle', { ...secondRule, enabled: false })
+    const deadline = Date.now() + 4000
+    while (Date.now() < deadline && !db.prepare('SELECT 1 FROM ai_activity').get())
+      await new Promise(resolve => setTimeout(resolve, 50))
+    assert.equal(db.prepare('SELECT subject FROM ai_activity').get()?.subject, 'Month end')
+    assert(db.prepare('SELECT min(due) AS due FROM mail_timers').get().due > Date.now())
+    assert.equal((await post('delete', { ...paused, version: paused.version + 1 })).length, 1)
+  } finally { db.close() }
   failMode = '500'
   await post('review', draft, 400)
   failMode = null

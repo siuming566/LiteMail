@@ -22,6 +22,12 @@ const tools = {
   search: 'Search Inbox', read: 'Read messages', warn: 'Warn before sending',
 }
 
+function scheduleTitle(hook) {
+  if (hook.scheduleLabel) return hook.scheduleLabel
+  if (!hook.frequency || !hook.time) return 'Scheduled task'
+  return (hook.frequency === 'daily' ? 'Every day' : 'Weekdays') + ' at ' + hook.time
+}
+
 function Review({ rule, accounts, model, back, confirm, busy, error }) {
   const dialog = useRef(null)
   useEffect(() => { dialog.current.showModal() }, [])
@@ -38,8 +44,18 @@ function Review({ rule, accounts, model, back, confirm, busy, error }) {
           <Icon />
           <div>
             <strong>{schedule
-              ? (hook.frequency === 'daily' ? 'Every day' : 'Weekdays') + ' at ' + hook.time + ' · ' + rule.timezone
+              ? scheduleTitle(hook)
               : hook.event === 'arrival' ? 'When mail arrives' : 'Before sending'}</strong>
+            {schedule && hook.nextUtc && (
+              <p className="auto-next">
+                {rule.enabled ? 'Next run' : 'Next run if enabled'} · {' '}
+                <time dateTime={new Date(hook.nextUtc).toISOString()}>
+                  {new Date(hook.nextUtc).toLocaleString(undefined, {
+                    timeZone: rule.timezone, dateStyle: 'full', timeStyle: 'short',
+                  })}
+                </time> · {rule.timezone}
+              </p>
+            )}
             <p>{hook.instruction}</p>
             <small>{hook.tools.map(t => tools[t]).join(' · ')}
               {hook.folders?.length > 0 && ' → ' + hook.folders.join(', ')}</small>

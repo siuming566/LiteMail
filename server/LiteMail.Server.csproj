@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Storage" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
     <PackageReference Include="Google.Apis.Auth" Version="1.80.0" />
     <PackageReference Include="MailKit" Version="5.2.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />

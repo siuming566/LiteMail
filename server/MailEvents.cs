@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using System.Text.Json;
 
 sealed partial class MailAutomation
@@ -52,16 +53,36 @@ sealed partial class MailAutomation
         return Results.Ok(new { warnings });
     }
 
-    void Enqueue(Rule rule, int hook, string account, string? message, string occurrence)
+    // Coalesce wake-ups while the single worker drains the durable queue.
+    readonly SemaphoreSlim wake = new(0, 1);
+
+    void Wake()
+    {
+        lock (wake)
+            if (wake.CurrentCount == 0) wake.Release();
+    }
+
+    void ClockChanged(object? sender, EventArgs args) => Wake();
+
+    async Task WaitForWork(CancellationToken ct)
+    {
+        if (store.Value("SELECT min(due) FROM mail_timers") is long due)
+            await wake.WaitAsync((int)Math.Clamp(due - Now, 0L, int.MaxValue), ct);
+        else
+            await wake.WaitAsync(ct);
+    }
+
+    bool Enqueue(Rule rule, int hook, string account, string? message, string occurrence)
     {
         var key = $"{rule.Id}:{hook}:{account}:{occurrence}";
-        store.Exec("INSERT OR IGNORE INTO mail_events VALUES(@0,@1,@2,@3,@4,@5,'queued',@6)",
-            key, rule.Id, rule.Version, hook, account, message, Now);
+        return store.Exec("INSERT OR IGNORE INTO mail_events VALUES(@0,@1,@2,@3,@4,@5,'queued',@6)",
+            key, rule.Id, rule.Version, hook, account, message, Now) > 0;
     }
 
     void Capture(Account account, string folder, uint epoch, uint[] uids)
     {
         if (folder != "Inbox") return;
+        bool queued = false;
         store.Atomic(() =>
         {
             var cursor = history.GetCursor(account.Id, folder);
@@ -78,13 +99,14 @@ sealed partial class MailAutomation
                     {
                         if (!cached.TryGetValue(uid, out var mail) || history.IsSuppressed(account.Id, folder, mail.MessageId)) continue;
                         foreach (var rule in rules)
-                            Enqueue(rule, Array.FindIndex(rule.Hooks, h => h.Event == "arrival"),
+                            queued |= Enqueue(rule, Array.FindIndex(rule.Hooks, h => h.Event == "arrival"),
                                 account.Id, mail.Id, $"arrival:{epoch}:{uid}");
                     }
                 }
             }
             history.SaveCursor(new(account.Id, "mail", folder, epoch, max, [], Now, Now));
         });
+        if (queued) Wake();
     }
 
     void Schedule()
@@ -105,6 +127,24 @@ sealed partial class MailAutomation
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            SystemEvents.PowerModeChanged += ClockChanged;
+            SystemEvents.TimeChanged += ClockChanged;
+        }
+        try { await ProcessEvents(ct); }
+        finally
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                SystemEvents.PowerModeChanged -= ClockChanged;
+                SystemEvents.TimeChanged -= ClockChanged;
+            }
+        }
+    }
+
+    async Task ProcessEvents(CancellationToken ct)
     {
         long cleanup = 0;
         while (!ct.IsCancellationRequested)
@@ -139,9 +179,13 @@ sealed partial class MailAutomation
                     store.Exec("UPDATE mail_events SET state='done' WHERE key=@0", job.Key);
                     continue;
                 }
+                await WaitForWork(ct);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested) { Console.Error.WriteLine("Automation: " + ex.GetType().Name); }
-            await Task.Delay(2000, ct);
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine("Automation: " + ex.GetType().Name);
+                await wake.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            }
         }
     }
 

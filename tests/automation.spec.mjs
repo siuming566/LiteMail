@@ -232,7 +232,12 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
     if (path === 'automation/sets') return route.fulfill({ json: saved })
     if (path === 'automation/review') {
       savedRulesBody = { ...req.postDataJSON(), id: 'rule1', name: 'GitHub', version: 1,
-        hooks: [{ event: 'arrival', instruction: 'Flag GitHub comments', tools: ['flag'] }] }
+        timezone: 'Asia/Hong_Kong',
+        hooks: [
+          { event: 'arrival', instruction: 'Flag GitHub comments', tools: ['flag'] },
+          { event: 'schedule', scheduleLabel: 'Every Monday', tools: ['report'],
+            nextUtc: Date.parse('2031-01-06T01:00:00Z'), instruction: 'Prepare briefing' },
+        ] }
       return route.fulfill({ json: { token: 'review', rule: savedRulesBody } })
     }
     if (path === 'automation/confirm/review') {
@@ -296,6 +301,9 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect.poll(() => savedRulesBody?.connectionId).toBe('builtin-codex')
   await expect(dialog.getByText('Flag GitHub comments')).toBeVisible()
+  await expect(dialog.locator('time')).toHaveAttribute('datetime', '2031-01-06T01:00:00.000Z')
+  await expect(dialog.locator('time')).toContainText('9:00')
+  await expect(dialog.locator('.auto-next')).toContainText('Asia/Hong_Kong')
   expect(saved).toHaveLength(0)
   await dialog.getByRole('button', { name: 'Confirm' }).click()
   await dialog.getByRole('switch', { name: 'Pause GitHub' }).click()

@@ -208,6 +208,6 @@ In mail service mode, **AI Activities** appears after Sent in Favourites with it
 Choose **Automation → New rule set**. Select mailboxes and a model, then describe the work in plain language. Save requests a review. Confirm stores the instructions and the proposed events with the switch in its displayed position. Existing instructions from the previous editor import paused for review.
 
 - **When mail arrives** the model receives each new Inbox message individually, including up to 12,000 bytes of plain text. Initial sync establishes a baseline. Each applicable rule set runs separately.
-- **On a schedule** the service runs daily or on weekdays in the displayed time zone. The model can search the selected Inbox cache and read individual messages. Each search returns up to 30 matches.
+- **On a schedule** the service supports recurring times such as every 30 minutes, weekdays at 9 am, or the last day of each month. Check the next run and time zone before confirming. After downtime, a missed schedule runs once and resumes at its next occurrence. The model can search the selected Inbox cache and read individual messages. Each search returns up to 30 matches.
 - **Before sending** the composer checks the draft with the selected model. You decide whether to continue if it raises a warning.
 - **Pause** stops new work and drops queued events for that set. Operations already submitted to the mail provider may complete. Check AI Activities for interrupted work. The service must be running for automation to execute.
