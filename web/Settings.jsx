@@ -20,8 +20,7 @@ export default function Settings({
   model,
   close,
   test,
-  dark,
-  toggleTheme,
+  appearanceTheme,
   initialTab = 0,
 }) {
   const dialog = useRef()
@@ -592,10 +591,46 @@ export default function Settings({
         tabIndex={0}
       >
         <h3>Appearance</h3>
-        <label>
-          <input type="checkbox" checked={dark} onChange={toggleTheme} /> Use
-          dark theme
-        </label>
+        <div className="theme-options">
+          <label>
+            <span id="appearance-theme-label">Theme</span>
+            <select
+              aria-labelledby="appearance-theme-label"
+              value={appearanceTheme.active.id}
+              disabled={appearanceTheme.disabled}
+              onChange={(event) => appearanceTheme.select(event.target.value)}
+            >
+              {appearanceTheme.themes.map((theme) => (
+                <option key={theme.id} value={theme.id}>
+                  {theme.name} ({theme.stylesheet ? 'custom' : 'system'})
+                </option>
+              ))}
+            </select>
+          </label>
+          {appearanceTheme.active.stylesheet && (
+            <button disabled={appearanceTheme.disabled} onClick={appearanceTheme.remove}>
+              Remove {appearanceTheme.active.name}
+            </button>
+          )}
+          <label>
+            Import theme (.css or .zip)
+            <input
+              type="file"
+              accept=".css,.zip"
+              disabled={appearanceTheme.disabled}
+              onChange={(event) => {
+                const [file] = event.target.files
+                if (file) appearanceTheme.importFile(file)
+                event.target.value = ''
+              }}
+            />
+          </label>
+          <div className="theme-downloads">
+            <a href="/themes/Light-template.css" download>Light template</a>
+            <a href="/themes/Dark-template.css" download>Dark template</a>
+          </div>
+          {appearanceTheme.error && <span role="alert">{appearanceTheme.error}</span>}
+        </div>
       </div>
     </dialog>
   )

@@ -40,6 +40,8 @@ internal sealed partial class MailWindow : Form
     void SetTitleTheme(bool dark)
     {
         darkTitle = dark;
+        BackColor = dark ? Color.FromArgb(33, 37, 43) : SystemColors.Window;
+        view.DefaultBackgroundColor = BackColor;
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return;
         void Set(int attribute, int value) => DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
         Set(20, dark ? 1 : 0); // DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -85,11 +87,9 @@ internal sealed partial class MailWindow : Form
         {
             Dock = DockStyle.Fill, Text = "Opening LiteMail…",
             TextAlign = ContentAlignment.MiddleCenter,
-            BackColor = main.darkTitle ? Color.FromArgb(33, 37, 43) : SystemColors.Window,
+            BackColor = main.BackColor,
             ForeColor = main.darkTitle ? Color.FromArgb(213, 221, 230) : SystemColors.WindowText
         };
-        main.BackColor = startup.BackColor;
-        main.view.DefaultBackgroundColor = startup.BackColor;
         main.Controls.Add(startup);
         startup.BringToFront();
         main.Shown += async (_, _) =>

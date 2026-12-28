@@ -1,6 +1,6 @@
 {
   "name": "litemail",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "scripts": {
     "test": "playwright test",
     "dev": "vite web",
@@ -12,6 +12,7 @@
   "type": "module",
   "dependencies": {
     "dompurify": "^3.5.2",
+    "fflate": "^0.8.4",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

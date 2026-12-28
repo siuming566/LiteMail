@@ -119,6 +119,9 @@ internal sealed partial class MailWindow
         for (var i = 0; i < 40 && main.darkTitle; i++) await Task.Delay(50);
         if (main.darkTitle || File.ReadAllText(themeFile) != "light")
             throw new Exception("Light title theme was not delivered and saved.");
+        if (main.view.DefaultBackgroundColor.ToArgb() != SystemColors.Window.ToArgb())
+            throw new Exception("The WebView retained its dark startup background.");
+        await Smoke.WaitFor(main, "getComputedStyle(document.documentElement).backgroundColor === 'rgb(255, 255, 255)'");
         await Smoke.WaitFor(main, """
             document.querySelectorAll('.address-row').length===2 &&
             document.querySelector('iframe.mail-document')?.contentDocument?.querySelector('td')?.textContent==='中文測試'

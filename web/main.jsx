@@ -13,6 +13,7 @@ import { get, set } from 'idb-keyval'
 import {
   Sun,
   Moon,
+  Palette,
   Search,
   Plus,
   ChevronDown,
@@ -146,7 +147,9 @@ function restoreView(records) {
 }
 
 function App({ initial, service, records = [], test }) {
-  const [dark, toggleTheme] = useTheme()
+  const appearanceTheme = useTheme()
+  const customTheme = appearanceTheme.active.id.startsWith('custom:')
+  const dark = appearanceTheme.active.base === 'dark'
   const [data, change] = useState(initial)
   const [settings, configure] = useState(
     !!service &&
@@ -942,10 +945,17 @@ function App({ initial, service, records = [], test }) {
             {!service ? 'Local sample' : test ? 'Test server' : ''}
           </small>
           <button
-            title={dark ? 'Use light theme' : 'Use dark theme'}
-            onClick={toggleTheme}
+            title={`Use ${appearanceTheme.next.id.startsWith('custom:') ? appearanceTheme.next.name : appearanceTheme.next.id} theme`}
+            onClick={() => appearanceTheme.select(appearanceTheme.next.id)}
+            aria-label={`Current theme: ${appearanceTheme.active.name}. Switch to ${appearanceTheme.next.name}.`}
+            disabled={appearanceTheme.disabled}
           >
-            {dark ? <Sun /> : <Moon />}
+            {customTheme ? (
+              <>
+                <Palette />
+                <span className="theme-button-name">{appearanceTheme.active.name}</span>
+              </>
+            ) : dark ? <Sun /> : <Moon />}
           </button>
         </header>
 
@@ -1064,53 +1074,57 @@ function App({ initial, service, records = [], test }) {
         </div>
         <div className="main-area">
           <Panes>
-          <aside>
-            <button className="section" onClick={() => favourites(!fav)}>
-              {fav ? <ChevronDown /> : <ChevronRight />}Favourites
-            </button>
-            {fav && (
-              <>
-                {['Inbox', 'Flagged', 'Drafts', 'Sent'].map((f) => nav(-1, f))}
-                {service && (
-                  <button
-                    key="__ai_activity__"
-                    className={activityView ? 'selected' : ''}
-                    onClick={() => openActivityView()}
-                  >
-                    <Sparkle className="activity-icon" />
-                    <span>AI Activities</span>
-                    {activityUnread > 0 && <b>{activityUnread}</b>}
-                  </button>
-                )}
-              </>
-            )}
-            {accounts.map((a, i) => (
-              <div
-                className="account"
-                data-accent={accountAccent(i)}
-                key={service ? accountId(i) : a}
-                title={remote.records[i]?.status}
-                onContextMenu={(e) => contextAt(e, null, i)}
-              >
-                <button
-                  className="section"
-                  aria-expanded={!!expanded[i]}
-                  onClick={() => expand({ ...expanded, [i]: !expanded[i] })}
-                >
-                  {expanded[i] ? <ChevronDown /> : <ChevronRight />}
-                  <span>{a}</span>
-                </button>
-                {expanded[i] && (
-                  <div className="sub">
-                    {allFolders(i).map((f) => nav(i, f))}
-                    <button onClick={() => newFolder(i)}>
-                      <Plus />
-                      New folder
+          <aside className={appearanceTheme.active.illustrated ? 'illustrated' : ''}>
+            <div className="folder-list">
+              <button className="section" onClick={() => favourites(!fav)}>
+                {fav ? <ChevronDown /> : <ChevronRight />}Favourites
+              </button>
+              {fav && (
+                <>
+                  {['Inbox', 'Flagged', 'Drafts', 'Sent'].map((f) => nav(-1, f))}
+                  {service && (
+                    <button
+                      key="__ai_activity__"
+                      className={activityView ? 'selected' : ''}
+                      onClick={() => openActivityView()}
+                    >
+                      <Sparkle className="activity-icon" />
+                      <span>AI Activities</span>
+                      {activityUnread > 0 && <b>{activityUnread}</b>}
                     </button>
-                  </div>
-                )}
-              </div>
-            ))}
+                  )}
+                </>
+              )}
+              {accounts.map((a, i) => (
+                <div
+                  className="account"
+                  data-accent={accountAccent(i)}
+                  key={service ? accountId(i) : a}
+                  title={remote.records[i]?.status}
+                  onContextMenu={(e) => contextAt(e, null, i)}
+                >
+                  <button
+                    className="section"
+                    aria-expanded={!!expanded[i]}
+                    onClick={() => expand({ ...expanded, [i]: !expanded[i] })}
+                  >
+                    {expanded[i] ? <ChevronDown /> : <ChevronRight />}
+                    <span>{a}</span>
+                  </button>
+                  {expanded[i] && (
+                    <div className="sub">
+                      {allFolders(i).map((f) => nav(i, f))}
+                      <button
+                        onClick={() => newFolder(i)}
+                      >
+                        <Plus />
+                        New folder
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </aside>
           <section className="messages">
             <div className="filters">
@@ -1244,7 +1258,7 @@ function App({ initial, service, records = [], test }) {
                         </small>
                         <span>{title(row)}</span>
                         <div>
-                          {row.flagged && <Star fill="gold" />}
+                          {row.flagged && <Star fill="var(--flag-color, gold)" />}
                           {!activityView && row.files?.length > 0 && (
                             <Paperclip />
                           )}
@@ -1342,7 +1356,7 @@ function App({ initial, service, records = [], test }) {
                       title={m.flagged ? 'Remove flag' : 'Flag report'}
                       onClick={flag}
                     >
-                      <Star fill={m.flagged ? 'gold' : 'none'} />
+                      <Star fill={m.flagged ? 'var(--flag-color, gold)' : 'none'} />
                     </button>
                     <button title="Delete report" onClick={removeActivity}>
                       <Trash2 />
@@ -1423,7 +1437,7 @@ function App({ initial, service, records = [], test }) {
                   {!draft && (
                     <>
                       <button title={edit[1][0]} onClick={flag}>
-                        <Star fill={m.flagged ? 'gold' : 'none'} />
+                        <Star fill={m.flagged ? 'var(--flag-color, gold)' : 'none'} />
                       </button>
                       <button title="Reply" onClick={() => start('Reply')}>
                         <Reply />
@@ -1604,8 +1618,7 @@ function App({ initial, service, records = [], test }) {
               setSettingsTab(0)
               configure(false)
             }}
-            dark={dark}
-            toggleTheme={toggleTheme}
+            appearanceTheme={appearanceTheme}
             test={test}
           />
         )}

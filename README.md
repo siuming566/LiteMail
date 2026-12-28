@@ -4,9 +4,24 @@ LiteMail is a free, open-source email client for Windows and the web. It brings 
 
 You can run AI models locally with Ollama or connect to a hosted provider. All standard email features work without an AI account.
 
-[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.5.0/LiteMail-0.5.0-win-x64.zip)
+[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/LiteMail-0.6.0-win-x64.zip)
 
-[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.5.0) · [Getting started](#getting-started) · [User guide](docs/guide.md) · [MIT license](LICENSE)
+[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.6.0) · [Getting started](#getting-started) · [User guide](docs/guide.md) · [MIT license](LICENSE)
+
+## Custom themes
+
+Open **Settings → Appearance** to import a CSS file or a theme ZIP. Import the ZIP directly, with no extraction. Use the top-right theme button to cycle through Light, Dark, and your imported themes. LiteMail remembers your selection locally.
+
+Choose a sample below. Each screenshot shows LiteMail with fictional mail.
+
+| Light themes | Dark themes |
+| --- | --- |
+| [![Minions in LiteMail](docs/screenshots/theme-minions.png)](docs/screenshots/theme-minions.png) | [![Demon Slayer in LiteMail](docs/screenshots/theme-demon-slayer.png)](docs/screenshots/theme-demon-slayer.png) |
+| [Minions ZIP](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/Minions.zip) | [Demon Slayer ZIP](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/Demon-Slayer.zip) |
+| [![Frozen in LiteMail](docs/screenshots/theme-frozen.png)](docs/screenshots/theme-frozen.png) | [![Midgar in LiteMail](docs/screenshots/theme-midgar.png)](docs/screenshots/theme-midgar.png) |
+| [Frozen ZIP](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/Frozen.zip) | [Midgar ZIP](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/Midgar.zip) |
+
+To create a theme, download the Light or Dark template from Appearance, rename it, and uncomment just the settings you want to change. You can customize fonts, gradients, toolbar and date bar colors, and read or unread message styles. To include artwork or fonts, put `theme.css` at the root of a ZIP and reference bundled files with relative paths. Importing the same filename updates the existing theme.
 
 ## AI Assist
 
@@ -56,7 +71,7 @@ When an event occurs, the selected model decides which approved actions to take.
 
 ### Windows
 
-[Download LiteMail for Windows x64](https://github.com/siuming566/LiteMail/releases/download/v0.5.0/LiteMail-0.5.0-win-x64.zip) and extract the entire ZIP to a writable folder. The portable application requires Microsoft Edge WebView2. The current release is unsigned.
+[Download LiteMail for Windows x64](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/LiteMail-0.6.0-win-x64.zip) and extract the entire ZIP to a writable folder. The portable application requires Microsoft Edge WebView2. The current release is unsigned.
 
 Open `bin\LiteMail.exe` to connect a mailbox. To explore the interface first, run the following command in PowerShell from the extracted folder.
 

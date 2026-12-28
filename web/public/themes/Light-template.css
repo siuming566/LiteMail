@@ -1,0 +1,46 @@
+/* Save a copy as Cherry.css. The filename is the theme name.
+   Keep the base. Uncomment only the settings you want to change.
+   Backgrounds accept colors, gradients and layered images.
+   For images or fonts, save this as theme.css at the root of a ZIP
+   with images and fonts in folders. Use relative paths in url().
+   Add a @font-face rule for each bundled font, then set --ui-font. */
+:root {
+  --theme-base: light;
+
+  /* Interface */
+  /* --ui-font: "Segoe UI", sans-serif; */
+  /* --ui-size: 0.92rem; */
+  /* --accent-color: #0059bf; */
+  /* --title-bg: #e6effa; */
+  /* --sidebar-bg: #f3f6fb; */
+  /* --sidebar-art: url("./images/portrait.png") center / cover no-repeat; */
+  /* --primary-bg: #0057b8; */
+  /* --primary-color: white; */
+  /* --icon-color: currentColor; */
+  /* --heading-color: currentColor; */
+  /* --footer-bg: var(--toolbar-bg); */
+  /* --toolbar-bg: transparent; */
+  /* --list-bg: transparent; */
+  /* --reader-bg: transparent; */
+  /* --hover-bg: linear-gradient(90deg, #4579a333, transparent); */
+  /* --unread-bg: transparent; */
+  /* --sidebar-image: none; */
+  /* --panel-bg: #ffffff; */
+  /* --text-color: #080e20; */
+  /* --muted-color: #596a7e; */
+  /* --selection-bg: #d5e7ff; */
+
+  /* --border-color: #a5afbc; */
+  /* --button-radius: 0.32em; */
+  /* --selection-shadow: inset 3px 0 var(--accent-color, #0059bf); */
+  /* --success-color: #167732; */
+  /* --error-color: #a82020; */
+
+  /* Mail */
+  /* --read-color: #080e20; */
+  /* --read-weight: 400; */
+  /* --unread-color: #000000; */
+  /* --unread-weight: 700; */
+  /* --unread-dot: #0064cb; */
+  /* --flag-color: #ffd700; */
+}

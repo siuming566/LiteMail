@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Compose from './Compose'
+import { themeStyle } from './useTheme'
 
 export function useComposeWindows(flash) {
   const [windows, update] = useState([])
@@ -39,23 +40,27 @@ export function useComposeWindows(flash) {
         )
     })
     const doc = child.document
-    const syncTheme = () =>
-      (doc.documentElement.dataset.theme =
-        document.documentElement.dataset.theme)
+    const customStyle = doc.createElement('style')
+    const syncTheme = () => {
+      doc.documentElement.dataset.theme = document.documentElement.dataset.theme
+      customStyle.textContent = themeStyle.textContent
+    }
     syncTheme()
     const observer = new MutationObserver(syncTheme)
     observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme'],
     })
+    observer.observe(themeStyle, { childList: true })
     child.addEventListener('pagehide', () => observer.disconnect(), {
       once: true,
     })
     doc.title = (initial.subject || 'New Message') + ' · LiteMail'
     doc.body.style.margin = '0'
     document
-      .querySelectorAll('style,link[rel="stylesheet"]')
+      .querySelectorAll('style:not(#appearance-theme),link[rel="stylesheet"]')
       .forEach((node) => doc.head.append(node.cloneNode(true)))
+    doc.head.append(customStyle)
     const root = doc.createElement('div')
     doc.body.replaceChildren(root)
     const key = initial.id || crypto.randomUUID()
