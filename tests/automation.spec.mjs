@@ -162,6 +162,22 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
         },
       })
     }
+    if (path === 'messages/older') {
+      return route.fulfill({ json: {
+        id: 'older', account: 'acc-1', folder: 'Inbox', name: 'Sender',
+        from: 'sender@example.test', to: 'owner@example.test', date: Date.now(),
+        subject: 'Older email', body: 'This message is outside the current page.', files: [],
+      } })
+    }
+    if (path === 'ai/chat/conversations') {
+      return route.fulfill({ json: [{ id: 'links', title: 'Saved mail links', updated: Date.now() }] })
+    }
+    if (path === 'ai/chat/conversations/links') {
+      return route.fulfill({ json: { id: 'links', messages: [{
+        id: 'response', role: 'assistant', text: 'Here is the email.', timestamp: Date.now(),
+        refs: [{ kind: 'mail', id: 'older', label: 'Open older email', account: 'acc-1', folder: 'Archive' }],
+      }] } })
+    }
     if (path === 'messages/msg-gh') {
       return route.fulfill({
         json: {
@@ -277,6 +293,16 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
   // Local report opens and renders plain text + server-owned links.
   await expect(page.locator('article h1')).toHaveText('Morning briefing')
   await expect(page.locator('.activity-link-btn', { hasText: 'Open discussion email' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'AI', exact: true }).click()
+  await page.getByRole('button', { name: 'Conversation history' }).click()
+  await page.getByRole('button', { name: 'Saved mail links', exact: true }).click()
+  await page.getByRole('button', { name: 'Open older email' }).click()
+  await expect(page.locator('.messages h2')).toHaveText('Inbox')
+  await expect(page.locator('article h1')).toHaveText('Older email')
+  await expect(page.locator('.row', { hasText: 'Older email' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Back to AI Activities' }).click()
+  await expect(page.locator('article h1')).toHaveText('Morning briefing')
 
   // Clicking linked mail navigates to message and offers Back to AI Activity.
   await page.locator('.activity-link-btn', { hasText: 'Open discussion email' }).click()

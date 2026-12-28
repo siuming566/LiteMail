@@ -160,6 +160,8 @@ function App({ initial, service, records = [], test }) {
   const [rulesOpen, setRulesOpen] = useState(false)
   const [returnToActivity, setReturnToActivity] = useState(null)
   const [linkedUnavailable, setLinkedUnavailable] = useState(null)
+  const [linkedMessage, setLinkedMessage] = useState(null)
+  const linkRequest = useRef(null)
   const rowsRef = useRef(null)
   const restoreScrollRef = useRef(null)
   const [expanded, expand] = useState(() =>
@@ -272,15 +274,17 @@ function App({ initial, service, records = [], test }) {
                 ? a.date - b.date
                 : b.date - a.date,
           )
+  const linked = linkedMessage?.id === id ? linkedMessage : null
+  const linkedFallback = remote.current?.id !== id || !remote.ready ? linked : null
   const current = activityView
     ? activity.current
     : service
-      ? remote.current
+      ? linkedFallback || remote.current
       : visible.find((m) => m.id === id) || visible[0]
   const ready = activityView
     ? activity.ready
     : service
-      ? remote.ready
+      ? !!linkedFallback || remote.ready
       : !!current
   const draft = !activityView && service && current?.folder === 'Drafts'
   const count = service
@@ -338,9 +342,14 @@ function App({ initial, service, records = [], test }) {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  function go(i, f) {
-    setActivityView(false)
+  function clearMailLink() {
+    linkRequest.current?.abort()
     setLinkedUnavailable(null)
+    setLinkedMessage(null)
+  }
+  function go(i, f) {
+    clearMailLink()
+    setActivityView(false)
     setReturnToActivity(null)
     choose(i)
     open(f)
@@ -353,57 +362,67 @@ function App({ initial, service, records = [], test }) {
     view('list')
   }
   function openActivityView(restore = null) {
+    clearMailLink()
     setActivityView(true)
-    setLinkedUnavailable(null)
+    setReturnToActivity(null)
     setSelected([])
     anchor.current = null
-    collapse([])
+    collapse(restore?.collapsed ?? [])
     if (restore) {
       activity.setSelectedId(restore.activityId)
       search(restore.query ?? '')
       filter(!!restore.unread)
       order(restore.sort || sorts[0])
+      view(restore.pane)
       restoreScrollRef.current = restore.scrollTop ?? 0
     } else {
-      setReturnToActivity(null)
       search('')
       filter(false)
       view('list')
     }
     activity.refresh()
   }
-  async function openActivityLink(link) {
-    if (!service || !link) return
-    const snapshot = {
-      activityId: activity.current?.id || null,
-      scrollTop: rowsRef.current?.scrollTop || 0,
-      query,
-      unread,
-      sort,
+  async function openMailLink(link) {
+    if (!service || !link?.messageId) return
+    linkRequest.current?.abort()
+    const controller = new AbortController()
+    linkRequest.current = controller
+    const snapshot = activityView
+      ? {
+          activityId: activity.current?.id || null,
+          scrollTop: rowsRef.current?.scrollTop || 0,
+          query,
+          unread,
+          sort,
+          collapsed,
+          pane,
+        }
+      : returnToActivity
+    let message
+    try {
+      message = await service.detail(link.messageId, controller.signal)
+    } catch {
+      // The link may refer to mail that has since been deleted.
     }
+    if (controller.signal.aborted) return
+    const accountId = message?.account || link.account
+    const idx = remote.records.findIndex((r) => r.id === accountId)
+    if (idx < 0) message = null
     setReturnToActivity(snapshot)
     setActivityView(false)
-    setLinkedUnavailable(null)
-    const idx = link.account
-      ? remote.records.findIndex((r) => r.id === link.account)
-      : -1
-    if (idx >= 0) choose(idx)
-    if (link.folder) open(link.folder)
+    choose(idx)
+    open(message?.folder || link.folder || 'Inbox')
     search('')
-    try {
-      await service.detail(link.messageId)
-      select(link.messageId)
-      setSelected([link.messageId])
-      view('reader')
-    } catch {
-      select(null)
-      setLinkedUnavailable({
-        label: link.label || 'Linked message',
-        accountIndex: idx,
-        fallbackQuery: link.fallbackQuery || link.label || '',
-      })
-      view('reader')
-    }
+    filter(false)
+    collapse([])
+    setLinkedMessage(message ? { ...message, account: idx } : null)
+    setLinkedUnavailable(
+      message ? null : { fallbackQuery: link.fallbackQuery || link.label || '' },
+    )
+    select(message ? link.messageId : null)
+    setSelected(message ? [link.messageId] : [])
+    anchor.current = message ? link.messageId : null
+    view('reader')
   }
   useEffect(() => {
     if (activityView && restoreScrollRef.current !== null && rowsRef.current) {
@@ -416,18 +435,26 @@ function App({ initial, service, records = [], test }) {
       await service.api(path, { method, body })
       remote.refresh()
       if (msg) flash(msg)
+      return true
     } catch (e) {
       flash(e.message || 'Mailbox action failed')
     }
   }
-  function patch(m, fields) {
-    if (service)
-      return command(
+  async function patch(m, fields) {
+    if (service) {
+      const updated = await command(
         'messages/' + encodeURIComponent(m.id),
         fields,
         fields.unread === false ? '' : 'Mailbox updated',
         'PATCH',
       )
+      if (updated && linked?.id === m.id) {
+        setLinkedMessage((old) =>
+          old?.id === m.id ? (fields.folder ? null : { ...old, ...fields }) : old,
+        )
+      }
+      return
+    }
     change((old) => ({
       ...old,
       messages: old.messages.map((row) =>
@@ -844,29 +871,15 @@ function App({ initial, service, records = [], test }) {
         return
       }
       if (action.kind === 'show_results') {
-        if (action.folder) {
-          const idx = action.account
-            ? remote.records.findIndex((r) => r.id === action.account)
-            : -1
-          choose(idx)
-          open(action.folder)
-        }
+        const idx = action.folder
+          ? remote.records.findIndex((r) => r.id === action.account)
+          : account
+        go(idx, action.folder || folder)
         search(action.query || '')
-        select(null)
-        view('list')
         return
       }
       if (action.kind === 'show_mail' && action.messageId) {
-        if (action.account) {
-          const idx = remote.records.findIndex((r) => r.id === action.account)
-          if (idx >= 0) choose(idx)
-        }
-        if (action.folder) open(action.folder)
-        search('')
-        select(action.messageId)
-        setSelected([action.messageId])
-        view('reader')
-        return
+        return openMailLink(action)
       }
       if (action.kind === 'open_draft' && action.draftId) {
         try {
@@ -878,7 +891,7 @@ function App({ initial, service, records = [], test }) {
         }
       }
     },
-    [service, remote, account, write],
+    [service, remote, account, folder, openMailLink, write],
   )
   const toggleAi = () => {
     const next = !aiOpen
@@ -910,6 +923,7 @@ function App({ initial, service, records = [], test }) {
               placeholder="Search all mailboxes"
               value={query}
               onChange={(e) => {
+                clearMailLink()
                 search(e.target.value)
                 select(null)
                 collapse([])
@@ -1201,6 +1215,7 @@ function App({ initial, service, records = [], test }) {
                             return
                           }
                           setSelected([row.id])
+                          clearMailLink()
                           anchor.current = row.id
                           keepUnread.current = null
                           select(row.id)
@@ -1304,6 +1319,14 @@ function App({ initial, service, records = [], test }) {
               <ArrowLeft />
               {activityView ? 'Activity' : 'Messages'}
             </button>
+            {!activityView && returnToActivity && (
+              <div className="activity-return-bar">
+                <button type="button" onClick={() => openActivityView(returnToActivity)}>
+                  <ArrowLeft />
+                  Back to AI Activities
+                </button>
+              </div>
+            )}
             {activityView ? (
               m && !ready ? (
                 <p>
@@ -1344,7 +1367,7 @@ function App({ initial, service, records = [], test }) {
                             key={idx}
                             type="button"
                             className="activity-link-btn"
-                            onClick={() => openActivityLink(link)}
+                            onClick={() => openMailLink(link)}
                           >
                             {link.label}
                           </button>
@@ -1357,16 +1380,6 @@ function App({ initial, service, records = [], test }) {
                 <p className="empty">No report selected</p>
               )
             ) : linkedUnavailable ? (
-              <>
-                <div className="activity-return-bar">
-                  <button
-                    type="button"
-                    onClick={() => openActivityView(returnToActivity)}
-                  >
-                    <ArrowLeft />
-                    Back to AI Activities
-                  </button>
-                </div>
                 <div className="empty">
                   <p>Message unavailable</p>
                   {linkedUnavailable.fallbackQuery && (
@@ -1375,9 +1388,6 @@ function App({ initial, service, records = [], test }) {
                       className="activity-link-btn"
                       onClick={() => {
                         setLinkedUnavailable(null)
-                        setReturnToActivity(null)
-                        if (linkedUnavailable.accountIndex >= 0)
-                          choose(linkedUnavailable.accountIndex)
                         search(linkedUnavailable.fallbackQuery)
                         view('list')
                       }}
@@ -1386,7 +1396,6 @@ function App({ initial, service, records = [], test }) {
                     </button>
                   )}
                 </div>
-              </>
             ) : m && !ready ? (
               <p>
                 {remote.detailError
@@ -1395,17 +1404,6 @@ function App({ initial, service, records = [], test }) {
               </p>
             ) : m ? (
               <>
-                {returnToActivity && (
-                  <div className="activity-return-bar">
-                    <button
-                      type="button"
-                      onClick={() => openActivityView(returnToActivity)}
-                    >
-                      <ArrowLeft />
-                      Back to AI Activities
-                    </button>
-                  </div>
-                )}
                 <div className="subject">
                   <h1>{title(m)}</h1>
                   {!draft && (

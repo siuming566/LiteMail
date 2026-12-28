@@ -33,6 +33,11 @@ export function useAiChat({ service, persistHistory, onUiAction, onRunning }) {
   const activeRun = useRef(null)
   const abortRef = useRef(null)
   const seqRef = useRef(0)
+  const uiAction = useRef(onUiAction)
+
+  useEffect(() => {
+    uiAction.current = onUiAction
+  }, [onUiAction])
 
   useEffect(() => {
     onRunning?.(running)
@@ -123,7 +128,7 @@ export function useAiChat({ service, persistHistory, onUiAction, onRunning }) {
             } else if (parsed.event === 'activity') {
               setLiveActivity((prev) => [...prev, parsed.data])
             } else if (parsed.event === 'ui_action') {
-              onUiAction?.(parsed.data)
+              uiAction.current?.(parsed.data)
             } else if (
               parsed.event === 'done' ||
               parsed.event === 'cancelled'
@@ -148,7 +153,7 @@ export function useAiChat({ service, persistHistory, onUiAction, onRunning }) {
         }
       }
     },
-    [service, onUiAction, persistHistory, loadHistory],
+    [service, persistHistory, loadHistory],
   )
 
   useEffect(() => () => abortRef.current?.abort(), [])

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export function useActivityMailbox(service, active, { q, unread, sort }) {
   const [list, setList] = useState({ activities: [], more: false, unreadCount: 0 })
@@ -14,9 +14,12 @@ export function useActivityMailbox(service, active, { q, unread, sort }) {
 
   // Reset pagination when filters change.
   const filterKey = JSON.stringify([q, unread, sort])
+  const previousFilter = useRef(filterKey)
   useEffect(() => {
+    if (!active || previousFilter.current === filterKey) return
+    previousFilter.current = filterKey
     setOffset(0)
-  }, [filterKey])
+  }, [active, filterKey])
 
   // Load local report list only when AI Activity view is open.
   useEffect(() => {

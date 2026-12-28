@@ -312,6 +312,7 @@ export default function AiChat({
                             messageId: ref.id,
                             account: ref.account,
                             folder: ref.folder,
+                            label: ref.label,
                           })
                         }
                       >
