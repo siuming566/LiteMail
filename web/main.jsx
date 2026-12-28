@@ -1623,7 +1623,7 @@ function Startup({ failed = false }) {
   return (
     <main>
       <div className="tools">LiteMail</div>
-      <div className="workspace">
+      <Panes>
         <aside aria-label="Folders">Folders</aside>
         <section className="messages" aria-label="Inbox">
           <div className="filters">Inbox</div>
@@ -1643,7 +1643,7 @@ function Startup({ failed = false }) {
           </div>
         </section>
         <article aria-label="Message reader" />
-      </div>
+      </Panes>
     </main>
   )
 }
