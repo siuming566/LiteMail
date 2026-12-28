@@ -210,6 +210,7 @@ export function useService(service, initial, criteria, selected, paused = false)
   const refresh = () => bump((t) => t + 1)
   const [position, jump] = useState({})
   const [page, show] = useState({})
+  const [reading, remember] = useState(null)
   const [detail, read] = useState({})
   const [failed, fail] = useState(false)
   const key = new URLSearchParams({
@@ -220,7 +221,22 @@ export function useService(service, initial, criteria, selected, paused = false)
   const query = key + '&offset=' + offset
   const loading = !paused && page.query !== query
   const messages = loading ? [] : page.messages || []
-  const row = messages.find((m) => m.id === selected) || messages[0]
+  const previous =
+    reading?.query === query && reading.selected === selected ? reading : null
+  const row =
+    messages.find((m) => m.id === (selected ?? previous?.row.id)) ||
+    // A background refresh can push the open message outside the current page.
+    (!loading &&
+    previous &&
+    previous.tick === page.tick &&
+    (page.more || offset > 0)
+      ? previous.row
+      : messages[0])
+  if (row && (previous?.row !== row || previous.tick !== page.tick)) {
+    remember({ query, selected, row, tick: page.tick })
+  } else if (!previous && reading) {
+    remember(null)
+  }
   const id = row?.id
   const revision = row?.revision
   const ready = !!id && detail.id === id && detail.revision === revision
@@ -274,6 +290,7 @@ export function useService(service, initial, criteria, selected, paused = false)
           pending(queue)
           show({
             query,
+            tick,
             more: list.more,
             messages: list.messages
               .map((m) => ({

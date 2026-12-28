@@ -1,5 +1,51 @@
 import { test, expect } from '@playwright/test'
 
+test('incoming mail keeps the open message in the reader', async ({ page }) => {
+  const account = { id: 'work', email: 'work@example.test', folders: [], unread: 0 }
+  const original = {
+    id: 'original',
+    account: account.id,
+    folder: 'Inbox',
+    from: 'sender@example.test',
+    subject: 'Original message',
+    date: Date.now(),
+    files: [],
+  }
+  const incoming = { ...original, id: 'incoming', subject: 'Incoming message' }
+  let messages = [original]
+  await page.clock.install()
+  await page.route('**/health', (route) =>
+    route.fulfill({ json: { mode: 'service' } }),
+  )
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/accounts')) return route.fulfill({ json: [account] })
+    if (path.endsWith('/outbox')) return route.fulfill({ json: [] })
+    if (path.endsWith('/messages'))
+      return route.fulfill({ json: { messages, more: true } })
+    if (path.endsWith('/messages/original'))
+      return route.fulfill({ json: { ...original, body: 'Original body' } })
+    return route.abort()
+  })
+  await page.goto('/?service')
+  await page.getByLabel('Service token').fill('fixture')
+  await page.getByText('Connect', { exact: true }).click()
+  const reader = page.locator('article')
+  await expect(reader).toContainText('Original body')
+
+  messages = [incoming, original]
+  await page.clock.fastForward(12_000)
+  await expect(page.locator('.row').first()).toContainText('Incoming message')
+  await expect(reader).toContainText('Original body')
+
+  const originalRow = page.locator('.row').filter({ hasText: 'Original message' })
+  await originalRow.click()
+  messages = [incoming]
+  await page.clock.fastForward(12_000)
+  await expect(originalRow).toHaveCount(0)
+  await expect(reader).toContainText('Original body')
+})
+
 test('account sync statuses use their sidebar colors', async ({ page }) => {
   const accounts = [
     {
