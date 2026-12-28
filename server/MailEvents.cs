@@ -13,7 +13,19 @@ sealed partial class MailAutomation
         public string Step { get; set; } = "Select the automation model";
         public string NextStep { get; set; } = "Open Automation and check the rule's model and connection.";
         public List<string> Completed { get; } = [];
+        public List<ActivityLink> Links { get; } = [];
+        public HashSet<string> Messages { get; } = [];
+        public int Searches { get; set; }
+        public bool SearchLimited { get; set; }
+
+        public string Coverage => Searches == 0
+            ? $"Messages considered: {Messages.Count}"
+            : $"Cached Inbox searches: {Searches}\nDistinct messages considered: {Messages.Count}" +
+                (SearchLimited ? "\nAt least one search returned only its first 30 matches." : "");
     }
+
+    static string EventContext(Job job, string mailbox) =>
+        $"Mailbox: {mailbox}\nTrigger: {(job.Message == null ? "Schedule" : "New Inbox message")}";
 
     async Task<T> Ask<T>(AiProviders.ResolvedRequest model, string prompt, object input, CancellationToken ct)
     {
@@ -179,16 +191,15 @@ sealed partial class MailAutomation
                         catch (Exception ex) when (!ct.IsCancellationRequested)
                         {
                             var account = store.Accounts().SingleOrDefault(a => a.Id == job.Account);
-                            var trigger = job.Message == null ? "Schedule" : "New Inbox message";
                             var reason = ex is InvalidOperationException && !string.IsNullOrWhiteSpace(ex.Message)
                                 ? ex.Message : $"LiteMail could not complete this step ({ex.GetType().Name}).";
                             var completed = progress.Completed.Count == 0
                                 ? "No actions confirmed."
                                 : string.Join("\n", progress.Completed.Select(action => $"- {action}"));
                             history.PublishActivity(job.Key + ":error", "warning", rule.Name + " needs review",
-                                $"Mailbox: {account?.Email ?? job.Account}\nTrigger: {trigger}\nFailed step: {progress.Step}\nError: {reason}\n\n" +
+                                $"{EventContext(job, account?.Email ?? job.Account)}\nFailed step: {progress.Step}\nError: {reason}\n{progress.Coverage}\n\n" +
                                 $"Completed actions\n{completed}\n\nWhat to do\n{progress.NextStep}",
-                                accounts: [job.Account]);
+                                links: [.. progress.Links], accounts: [job.Account]);
                         }
                     }
                     store.Exec("UPDATE mail_events SET state='done' WHERE key=@0", job.Key);
@@ -210,6 +221,9 @@ sealed partial class MailAutomation
         Return JSON {"calls":[{"toolName":"move","id":"...","folder":"Ad"}]} or {"calls":[]} for no action.
         Use exact supplied message ids. flag, markRead, markUnread and move take id. createFolder takes folder.
         For a new folder call createFolder before move if authorized. report takes subject and text for a local report.
+        A report must summarize specific findings grounded in the supplied mail. Include relevant subjects, dates,
+        or senders and any follow-up supported by the evidence. If there are no findings, describe what you checked
+        and what the results show. Never use a placeholder or claim that a requested change already happened.
         For scheduled events, request search with optional text (literal) and unread boolean, or read with id.
         Request lookup tools alone, then decide using their results. Up to three lookup rounds. Search covers recent
         cached Inbox matches. Mention limited coverage for incomplete results. Do not claim actions you cannot perform.
@@ -230,7 +244,7 @@ sealed partial class MailAutomation
         progress.NextStep = "Check that the account is connected, then sync the mailbox.";
         var account = store.Accounts().SingleOrDefault(a => a.Id == job.Account && a.Enabled)
             ?? throw new InvalidOperationException("The mailbox is no longer available.");
-        var known = new HashSet<string>();
+        var known = progress.Messages;
         var context = new List<object>();
         Mail Inbox(string? id) => id != null && known.Contains(id) && store.Find(id) is { Folder: "Inbox" } m &&
             m.Account == job.Account ? m : throw new InvalidOperationException("The message is no longer available in this Inbox.");
@@ -252,7 +266,15 @@ sealed partial class MailAutomation
             }, ct);
             if (decision.Calls is not { Length: <= 25 } calls || calls.Any(t => t == null || !hook.Tools.Contains(t.ToolName)))
                 throw new InvalidOperationException("The model requested an unsupported or unapproved action.");
-            if (calls.Length == 0) return;
+            if (calls.Length == 0)
+            {
+                if (job.Message == null)
+                    history.PublishActivity(job.Key, "summary", rule.Name,
+                        $"{EventContext(job, account.Email)}\n{progress.Coverage}\n\n" +
+                        "The rule returned no actions for this run. No mailbox changes were made.",
+                        accounts: [account.Id]);
+                return;
+            }
             if (calls.Any(t => t.ToolName is "search" or "read"))
             {
                 if (round == 3 || calls.Length > 8 || calls.Any(t => t.ToolName is not ("search" or "read")))
@@ -274,6 +296,8 @@ sealed partial class MailAutomation
                             """, r => Mail.Parse(r.GetString(0)) with { Preview = r.IsDBNull(1) ? "" : r.GetString(1) },
                             job.Account, call.Unread, call.Text ?? "");
                         foreach (var hit in hits.Take(30)) known.Add(hit.Id);
+                        progress.Searches++;
+                        progress.SearchLimited |= hits.Count > 30;
                         context.Add(new { more = hits.Count > 30, matches = hits.Take(30).Select(m =>
                             new { m.Id, m.Subject, m.From, m.Date, m.Unread, m.Preview }) });
                     }
@@ -292,13 +316,16 @@ sealed partial class MailAutomation
         progress.NextStep = "Open Automation and check the rule's approved folders and actions. Sync the mailbox if a message is missing.";
         foreach (var call in calls)
         {
+            if (call.ToolName == "report" && string.IsNullOrWhiteSpace(call.Text))
+                throw new InvalidOperationException("The model requested a report without supplying its findings.");
             if (call.ToolName is "move" or "createFolder" &&
                 (call.Folder == null || hook.Folders?.Contains(call.Folder) != true || Imap.IsProtectedDestination(call.Folder, account)))
                 throw new InvalidOperationException("The requested folder was not approved.");
             if (call.ToolName is "move" or "markRead" or "markUnread" or "flag") inbox(call.Id);
         }
-        var log = new List<string>();
+        var eventContext = EventContext(job, account.Email);
         int reports = 0;
+        int mailboxActions = 0;
         foreach (var call in calls.Distinct())
         {
             if (!Current(rule)) return;
@@ -320,36 +347,61 @@ sealed partial class MailAutomation
             };
             if (call.ToolName == "report")
             {
-                if (history.PublishActivity(job.Key + ":report:" + reports++, "briefing", call.Subject ?? rule.Name,
-                    call.Text ?? "", accounts: [account.Id]) != null)
+                var subject = string.IsNullOrWhiteSpace(call.Subject) ? rule.Name : call.Subject.Trim();
+                var sources = progress.Messages.Select(store.Find)
+                    .OfType<Mail>().Where(mail => mail.Account == account.Id && mail.Folder == "Inbox")
+                    .Take(5).ToArray();
+                var sourceList = sources.Length == 0 ? "" : "\n\nInbox references (up to 5)\n" +
+                    string.Join("\n", sources.Select(mail => $"- {DisplaySubject(mail)}"));
+                var links = sources.Select(mail =>
+                    new ActivityLink($"Open {DisplaySubject(mail)}", account.Id, mail.Id, "Inbox", mail.Subject)).ToArray();
+                if (history.PublishActivity(job.Key + ":report:" + reports++, "briefing", subject,
+                    $"{eventContext}\nRule: {rule.Name}\n{progress.Coverage}\n\nFindings\n{call.Text!.Trim()}{sourceList}",
+                    links, [account.Id]) != null)
                     progress.Completed.Add("Published an AI Activities report");
                 continue;
             }
             bool ok;
             string? error;
+            Mail? message = null;
+            string? destinationId = null;
             if (call.ToolName == "createFolder")
                 (ok, error) = await mailbox.AutomationEnsureFolderAsync(account.Id, call.Folder!, ct);
             else
             {
-                var message = inbox(call.Id);
+                message = inbox(call.Id);
                 if (call.ToolName == "move")
-                    (ok, _, _, error) = await mailbox.AutomationMoveAsync(account.Id, message.Id, "Inbox", call.Folder!, false, ct);
+                    (ok, _, destinationId, error) = await mailbox.AutomationMoveAsync(account.Id, message.Id, "Inbox", call.Folder!, false, ct);
                 else
                     (ok, error) = await mailbox.AgentUpdateMessage(message.Id,
                         call.ToolName == "flag" ? null : call.ToolName == "markUnread",
                         call.ToolName == "flag" ? true : null, null, ct);
             }
             if (!ok) throw new InvalidOperationException(error ?? "Could not verify the mailbox change.");
-            log.Add(call.ToolName switch
+            mailboxActions++;
+            var messageSubject = DisplaySubject(message);
+            progress.Completed.Add(call.ToolName switch
             {
-                "createFolder" => $"Prepared folder {call.Folder}",
-                "move" => $"Moved message to {call.Folder}",
-                "flag" => "Flagged message",
-                "markRead" => "Marked message as read",
-                _ => "Marked message as unread"
+                "createFolder" => $"Confirmed folder '{call.Folder}' is available",
+                "move" => $"Moved “{messageSubject}” from Inbox to '{call.Folder}'",
+                "flag" => $"Flagged “{messageSubject}”",
+                "markRead" => $"Marked “{messageSubject}” as read",
+                _ => $"Marked “{messageSubject}” as unread"
             });
-            progress.Completed.Add(log[^1]);
+            if (message != null && (call.ToolName != "move" || destinationId != null))
+            {
+                var link = new ActivityLink($"Open {messageSubject}", account.Id, destinationId ?? message.Id,
+                    call.ToolName == "move" ? call.Folder : "Inbox", message.Subject);
+                if (!progress.Links.Contains(link)) progress.Links.Add(link);
+            }
         }
-        if (log.Count > 0) history.PublishActivity(job.Key, "summary", rule.Name, string.Join("\n", log), accounts: [account.Id]);
+        if (mailboxActions > 0)
+            history.PublishActivity(job.Key, "summary", rule.Name,
+                $"{eventContext}\n{progress.Coverage}\n\nCompleted actions\n" +
+                string.Join("\n", progress.Completed.Select(action => $"- {action}")),
+                links: [.. progress.Links], accounts: [account.Id]);
     }
+
+    static string DisplaySubject(Mail? mail) =>
+        string.IsNullOrWhiteSpace(mail?.Subject) ? "(no subject)" : mail.Subject;
 }

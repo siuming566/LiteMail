@@ -51,8 +51,22 @@ sealed partial class MailAutomation : BackgroundService
                 store.Exec("UPDATE automation_state SET enabled=0");
                 history.ClearCursors();
             }
-            if (store.Exec("UPDATE mail_events SET state='interrupted' WHERE state='running'") > 0)
-                history.PublishActivity(Id(), "warning", "Automation interrupted", "Check recent actions. Interrupted events were not repeated.");
+            var interrupted = store.Query("""
+                SELECT key,id,version,hook,account,message FROM mail_events WHERE state='running'
+                """, r => new Job(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetInt32(3),
+                    r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)));
+            foreach (var job in interrupted)
+            {
+                var ruleName = Find(job.Id)?.Name ?? "Automation";
+                var account = store.Accounts().SingleOrDefault(a => a.Id == job.Account);
+                history.PublishActivity(job.Key + ":interrupted", "warning", ruleName + " interrupted",
+                    $"{EventContext(job, account?.Email ?? job.Account)}\n\n" +
+                    "LiteMail stopped before it could record the outcome. Some changes may already have happened.\n\n" +
+                    "What to do\nCheck the Inbox and the rule's destination folders before making any remaining changes. " +
+                    "LiteMail did not replay this run.", accounts: [job.Account]);
+            }
+            if (interrupted.Count > 0)
+                store.Exec("UPDATE mail_events SET state='interrupted' WHERE state='running'");
         });
         mailbox.SetAutomationHooks(Capture, Disconnect);
         mailbox.ActivityUnreadProvider = history.UnreadActivityCount;
