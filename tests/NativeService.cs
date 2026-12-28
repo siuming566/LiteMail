@@ -77,8 +77,9 @@ internal sealed partial class MailWindow
 
         Environment.SetEnvironmentVariable("LITEMAIL_TOKEN", key);
         using var service = await MailService.Open([]);
-        await service!.Attach(main.view.CoreWebView2);
-        if (await service.Arrivals(default) != new MailService.Arrival(2, "Test", "中文"))
+        var startup = new TaskCompletionSource<MailService?>();
+        await MailService.Attach(main.view.CoreWebView2, true, () => startup.Task);
+        if (await service!.Arrivals(default) != new MailService.Arrival(2, "Test", "中文"))
             throw new Exception("Notification preview failed");
         using (var window = new MailWindow(new Size(680, 550)) { Opacity = 0 })
         {
@@ -101,6 +102,8 @@ internal sealed partial class MailWindow
         }
         Console.WriteLine("Verified tray minimize, restore and authenticated notification preview.");
         main.view.Reload();
+        await Smoke.WaitFor(main, "document.querySelector('[role=status]')?.textContent.includes('Opening mailbox')");
+        startup.SetResult(service);
         await Smoke.WaitFor(main, "window.liteMailAuthorized && !!document.querySelector('.split button')");
         await main.view.ExecuteScriptAsync("document.querySelector('[title=\"Use dark theme\"]').click()");
         for (var i = 0; i < 40 && !main.darkTitle; i++) await Task.Delay(50);

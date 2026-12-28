@@ -1618,6 +1618,36 @@ function App({ initial, service, records = [], test }) {
   )
 }
 const root = createRoot(document.getElementById('root'))
+
+function Startup({ failed = false }) {
+  return (
+    <main>
+      <div className="tools">LiteMail</div>
+      <div className="workspace">
+        <aside aria-label="Folders">Folders</aside>
+        <section className="messages" aria-label="Inbox">
+          <div className="filters">Inbox</div>
+          <div className="rows">
+            <div className="empty" role={failed ? 'alert' : 'status'}>
+              {failed ? (
+                <div>
+                  <p>LiteMail service unavailable.</p>
+                  <button className="primary" onClick={() => location.reload()}>
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                'Opening mailbox…'
+              )}
+            </div>
+          </div>
+        </section>
+        <article aria-label="Message reader" />
+      </div>
+    </main>
+  )
+}
+
 async function boot() {
   const mode = new URLSearchParams(location.search)
   const demo =
@@ -1626,7 +1656,10 @@ async function boot() {
     mode.has('demo') ||
     (demo && !mode.has('service') && !window.liteMailService)
       ? { mode: 'demo' }
-      : await fetch('/health', { cache: 'no-store' }).then((r) => r.json())
+      : await fetch('/health', { cache: 'no-store' }).then((response) => {
+          if (!response.ok) throw new Error('Service unavailable')
+          return response.json()
+        })
   if (
     health.mode === 'service' ||
     mode.has('service') ||
@@ -1634,6 +1667,8 @@ async function boot() {
   )
     return root.render(
       <Login
+        loading={<Startup />}
+        failed={<Startup failed />}
         connect={(service, records) =>
           root.render(
             <App service={service} records={records} test={health.test} />,
@@ -1645,11 +1680,5 @@ async function boot() {
   const saved = await get('mail').catch(() => null)
   root.render(<App initial={saved || sample()} />)
 }
-boot().catch(() =>
-  root.render(
-    <p>
-      LiteMail service unavailable.{' '}
-      <button onClick={() => location.reload()}>Retry</button>
-    </p>,
-  ),
-)
+root.render(<Startup />)
+boot().catch(() => root.render(<Startup failed />))

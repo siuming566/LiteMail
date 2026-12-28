@@ -1,5 +1,37 @@
 import { test, expect } from '@playwright/test'
 
+test('startup shows the mailbox shell while the service connects', async ({ page }) => {
+  const health = Promise.withResolvers()
+  const retry = Promise.withResolvers()
+  const accounts = Promise.withResolvers()
+  let attempts = 0
+  await page.addInitScript(() => {
+    window.liteMailAuthorized = true
+  })
+  await page.route('**/health', async (route) => {
+    const status = await (++attempts === 1 ? health.promise : retry.promise)
+    await route.fulfill({ status, json: { mode: 'service' } })
+  })
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/accounts')) return route.fulfill({ json: await accounts.promise })
+    if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [] } })
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('/?service')
+  await expect(page.getByRole('status')).toHaveText('Opening mailbox…')
+  health.resolve(502)
+  await expect(page.getByRole('alert')).toContainText('LiteMail service unavailable.')
+  await page.getByRole('button', { name: 'Retry' }).click()
+  await expect(page.getByRole('status')).toHaveText('Opening mailbox…')
+  const accountRequest = page.waitForRequest('**/api/v1/accounts')
+  retry.resolve(200)
+  await accountRequest
+  await expect(page.getByRole('status')).toHaveText('Opening mailbox…')
+  accounts.resolve([{ id: 'work', email: 'work@example.test', folders: [], unread: 0 }])
+  await expect(page.getByRole('button', { name: 'New mail' })).toBeVisible()
+})
+
 test('incoming mail keeps the open message in the reader', async ({ page }) => {
   const account = { id: 'work', email: 'work@example.test', folders: [], unread: 0 }
   const original = {

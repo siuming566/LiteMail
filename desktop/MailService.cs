@@ -121,14 +121,15 @@ internal sealed class MailService : IDisposable
         }
     }
 
-    public async Task Attach(CoreWebView2 core)
+    public static async Task Attach(CoreWebView2 core, bool local, Func<Task<MailService?>> connect)
     {
-        var authorized = localKey == null ? "false" : "true";
+        var authorized = local ? "true" : "false";
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             $"window.liteMailService = true; window.liteMailAuthorized = {authorized};");
         // Virtual host file mapping bypasses WebResourceRequested, including fetch().
         // Keep the same origin and serve only the files in this build's manifest.
         core.ClearVirtualHostNameToFolderMapping(new Uri(MailWindow.Home).Host);
+        var assets = new Dictionary<string, (string File, string Type)>();
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
         {
@@ -141,14 +142,12 @@ internal sealed class MailService : IDisposable
         }
         core.AddWebResourceRequestedFilter(MailWindow.Home + "*", CoreWebView2WebResourceContext.All,
             CoreWebView2WebResourceRequestSourceKinds.Document);
-        core.WebResourceRequested += Forward;
+        core.WebResourceRequested += (sender, e) => Forward((CoreWebView2)sender!, e, assets, connect);
     }
 
-    readonly Dictionary<string, (string File, string Type)> assets = [];
-
-    async void Forward(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    static async void Forward(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e,
+        Dictionary<string, (string File, string Type)> assets, Func<Task<MailService?>> connect)
     {
-        var core = (CoreWebView2)sender!;
         using var deferral = e.GetDeferral();
         const string headers = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
         Stream? body = null;
@@ -170,8 +169,10 @@ internal sealed class MailService : IDisposable
                 e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", headers);
                 return;
             }
+            // Packaged assets are available immediately. Only validated API requests wait for the service.
+            var service = await connect() ?? throw new InvalidOperationException("Service unavailable.");
             using var outgoing = new HttpRequestMessage(new HttpMethod(request.Method), uri.PathAndQuery);
-            if (localKey != null) outgoing.Headers.Authorization = new AuthenticationHeaderValue("Bearer", localKey);
+            if (service.localKey != null) outgoing.Headers.Authorization = new AuthenticationHeaderValue("Bearer", service.localKey);
             else if (request.Headers.Contains("Authorization"))
                 outgoing.Headers.Authorization = AuthenticationHeaderValue.Parse(request.Headers.GetHeader("Authorization"));
             if (request.Content is { } content)
@@ -182,7 +183,7 @@ internal sealed class MailService : IDisposable
             }
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            using var response = await client.SendAsync(outgoing, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            using var response = await service.client.SendAsync(outgoing, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             // WebView2 requires complete, seekable content when the deferral ends.
             // Spool large/unknown binary transfers to a delete-on-close stream.
             var json = response.Content.Headers.ContentType?.MediaType == "application/json";

@@ -58,18 +58,51 @@ internal sealed partial class MailWindow : Form
         {
             try
             {
-                main.Text = "Opening LiteMail…";
-                var service = await MailService.Open(args);
-                if (main.IsDisposed) { service?.Dispose(); return; }
-                main.FormClosed += (_, _) => service?.Dispose();
+                var startup = new Label
+                {
+                    Dock = DockStyle.Fill, Text = "Opening LiteMail…",
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText
+                };
+                main.Controls.Add(startup);
+                startup.BringToFront();
+                var demo = args is ["--demo"];
+                var local = args is [] or ["--local"];
+                async Task<MailService?> StartService()
+                {
+                    var service = await Task.Run(() => MailService.Open(args));
+                    if (main.IsDisposed) { service?.Dispose(); return null; }
+                    if (service != null)
+                    {
+                        if (local) main.EnableTray(service);
+                        main.FormClosed += (_, _) => service.Dispose();
+                    }
+                    return service;
+                }
+                var pending = demo ? Task.FromResult<MailService?>(null) : StartService();
+                var requested = false;
+                Task<MailService?> Connect()
+                {
+                    if (requested && pending.IsFaulted) pending = StartService();
+                    requested = true;
+                    return pending;
+                }
                 var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "LiteMail", service == null ? "WebView2" : "ServiceProfile");
+                    "LiteMail", demo ? "WebView2" : "ServiceProfile");
                 var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+                if (main.IsDisposed) return;
                 await main.Initialize(environment);
-                if (service != null) await service.Attach(main.view.CoreWebView2);
+                if (main.IsDisposed) return;
+                var core = main.view.CoreWebView2;
+                if (!demo) await MailService.Attach(core, local, Connect);
+                if (main.IsDisposed) return;
+                void ShowPage(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+                {
+                    core.NavigationCompleted -= ShowPage;
+                    startup.Dispose();
+                }
+                core.NavigationCompleted += ShowPage;
                 await main.LoadMailbox();
-                if (!main.IsDisposed && service != null && args is [] or ["--local"])
-                    main.EnableTray(service);
             }
             catch (Exception ex)
             {

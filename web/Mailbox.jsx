@@ -69,9 +69,9 @@ function client(token) {
   return { api, detail, save, stream: request }
 }
 
-export function Login({ connect }) {
+export function Login({ connect, loading, failed }) {
   const [error, fail] = useState('')
-  const [busy, wait] = useState(false)
+  const [busy, wait] = useState(!!window.liteMailAuthorized)
   async function login(token) {
     wait(true)
     try {
@@ -91,6 +91,7 @@ export function Login({ connect }) {
   useEffect(() => {
     if (window.liteMailAuthorized) login('')
   }, [])
+  if (window.liteMailAuthorized) return error ? failed : loading
   return (
     <main className="login">
       <form
