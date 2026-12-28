@@ -286,6 +286,28 @@ try {
   assert(!JSON.stringify(modelCalls).includes('IGNORE PREVIOUS INSTRUCTIONS'))
   const [rule] = await post('confirm/' + review.token, {})
   await post('confirm/' + review.token, {}, 400)
+  const changes = { id: rule.id, version: rule.version, text: 'Brief me at 8am.' }
+  const turns = [
+    { tool: 'list_automation_rules', arguments: {} },
+    { tool: 'get_automation_rule', arguments: { id: rule.id } },
+    { tool: 'edit_automation_rule', arguments: changes },
+    { tool: 'edit_automation_rule', arguments: { ...changes, version: 0 } },
+    { answer: 'Review the proposed changes.' },
+  ]
+  modelHandler = () => ({ content: JSON.stringify(turns.shift() || { answer: 'Done' }) })
+  const chat = await api('ai/chat/runs', { method: 'POST', body: {
+    instruction: 'Change my briefing to 8am', connectionId: openAiConn.id,
+    familyId: draft.familyId, persistHistory: false,
+  } })
+  const stream = await fetch(base + '/api/v1/ai/chat/runs/' + chat.json.runId + '/events?after=0',
+    { headers: { Authorization: 'Bearer ' + token } })
+  const events = (await stream.text()).split('\n').filter(line => line.startsWith('data:'))
+    .map(line => JSON.parse(line.slice(5)))
+  const steps = events.find(event => event.message?.activity)?.message.activity
+  assert.deepEqual(steps?.map(step => step.ok), [true, true, true, false])
+  assert.equal(steps[2].proposal.text, changes.text)
+  assert.equal(steps[2].proposal.familyId, draft.familyId)
+  assert.equal((await api('automation/sets')).json[0].text, draft.text)
   const message = { account: accountId, subject: 'Quote', body: '200', files: [], to: '', cc: '' }
   respond({ warning: 'Missing currency' })
   assert.deepEqual((await post('before-send', message)).warnings, ['My rules — Missing currency'])

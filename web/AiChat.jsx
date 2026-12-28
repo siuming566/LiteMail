@@ -231,7 +231,7 @@ export default function AiChat({
           <div className="ai-chat-empty">
             <strong>Ask LiteMail to help</strong>
             <span>
-              Search, summarise, organise folders, and prepare unsent drafts.
+              Search mail, prepare drafts, organise folders and review automation rules.
               Sending and deletion remain under your control.
             </span>
             <ul>
@@ -258,6 +258,12 @@ export default function AiChat({
               <AiActivity steps={msg.activity} />
             )}
             <div className="ai-msg-text">{msg.text}</div>
+            {msg.role === 'assistant' && msg.activity?.filter(step => step.ok && step.proposal).map(step => (
+              <button key={step.id} className="primary"
+                onClick={() => onUiAction({ kind: 'review_automation', proposal: step.proposal })}>
+                Review changes · {step.proposal.name}
+              </button>
+            ))}
             {msg.statusNote && msg.stopped && (
               <div className="ai-msg-note">{msg.statusNote}</div>
             )}

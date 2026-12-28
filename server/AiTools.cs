@@ -6,7 +6,8 @@ sealed class AiTools(
     Store store,
     AiConversations conversations,
     AiExecution execution,
-    string? serviceToken)
+    string? serviceToken,
+    MailAutomation automation)
 {
     internal record ToolDef(string Name, string Description, bool Mutating, object Schema);
     internal record RunContext(
@@ -72,6 +73,23 @@ sealed class AiTools(
     {
         var list = new List<ToolDef>
         {
+            new("list_automation_rules", "List automation rule sets with IDs, versions, status, mailboxes and next runs.", false,
+                Fn("list_automation_rules", "List automation rule sets.", new { })),
+            new("get_automation_rule", "Read one automation by id including instructions, model, effort, events and approved actions.", false,
+                Fn("get_automation_rule", "Read the current automation rule set.",
+                    new { id = Prop("string", "Rule set ID") }, ["id"])),
+            new("edit_automation_rule", "Propose edits for review. Required: id, version from get_automation_rule. Optional: text (complete replacement instructions), name, accounts (array of account IDs), effort, connectionId and familyId. Omitted fields stay unchanged. Never saves or activates.", true,
+                Fn("edit_automation_rule", "Prepare changes in the Automation editor for user confirmation.", new
+                {
+                    id = Prop("string", "Rule set ID"),
+                    version = Prop("integer", "Current rule version"),
+                    text = Prop("string", "Full revised instructions including unchanged conditions"),
+                    name = Prop("string", "Revised rule name"),
+                    accounts = Prop("array", "Full list of mailbox IDs", new { type = "string" }),
+                    connectionId = Prop("string", "Provider connection ID"),
+                    familyId = Prop("string", "Model family ID"),
+                    effort = Prop("string", "Reasoning effort")
+                }, ["id", "version"])),
             new("list_accounts", "List configured mail accounts available to this session.", false,
                 Fn("list_accounts", "List configured mail accounts.", new { })),
             new("list_folders", "List available folders for an account (excluding Trash/Deleted).", false,
@@ -255,6 +273,7 @@ sealed class AiTools(
         {
             return tool switch
             {
+                "list_automation_rules" or "get_automation_rule" or "edit_automation_rule" => automation.ChatTool(tool, args),
                 "list_accounts" => ListAccounts(),
                 "list_folders" => ListFolders(args, ctx),
                 "get_selection" => GetSelection(ctx),

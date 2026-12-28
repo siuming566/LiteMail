@@ -8,7 +8,8 @@ sealed class AiConversations(Store store, string dataDir)
     internal const long MaxConversationBytes = 50 * 1024 * 1024;
 
     internal record FileMeta(string Id, string Name, string ContentType, long Size, long Created);
-    internal record ToolStep(string Id, string Tool, string Summary, bool Ok, bool Mutating, string? Detail = null, long DurationMs = 0);
+    internal record ToolStep(string Id, string Tool, string Summary, bool Ok, bool Mutating, string? Detail = null, long DurationMs = 0,
+        MailAutomation.Proposal? Proposal = null);
     internal record ChatMessage(
         string Id,
         string Role,

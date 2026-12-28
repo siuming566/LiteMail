@@ -830,6 +830,10 @@ function App({ initial, service, records = [], test }) {
   const handleAiAction = useCallback(
     async (action) => {
       if (!service || !action?.kind) return
+      if (action.kind === 'review_automation' && action.proposal) {
+        setRulesOpen(action.proposal)
+        return
+      }
       if (action.kind === 'refresh') {
         remote.refresh()
         return
@@ -1584,6 +1588,7 @@ function App({ initial, service, records = [], test }) {
         )}
         {rulesOpen && service && (
           <AiRulesDialog
+            proposal={rulesOpen === true ? null : rulesOpen}
             service={service}
             accounts={remote.records}
             onClose={() => setRulesOpen(false)}

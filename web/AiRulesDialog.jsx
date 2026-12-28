@@ -72,7 +72,7 @@ function Review({ rule, accounts, model, back, confirm, busy, error }) {
   )
 }
 
-export default function AiRulesDialog({ service, accounts, onClose, onManageProviders }) {
+export default function AiRulesDialog({ service, accounts, onClose, onManageProviders, proposal }) {
   const dialog = useRef(null)
   const { catalog, loading, refreshAll, addManualModel } = useAiCatalog(service)
   const [rules, setRules] = useState([])
@@ -96,14 +96,23 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
     const controller = new AbortController()
     service.api('automation/sets', { signal: controller.signal }).then(items => {
       setRules(items)
-      if (items.length) {
-        setDraft(items[0])
-        setOriginal(items[0])
+      const target = proposal && items.find(item => item.id === proposal.id)
+      const saved = target || items[0]
+      if (saved) {
+        setDraft(saved)
+        setOriginal(saved)
+      }
+      if (proposal) {
+        if (target?.version !== proposal.version) {
+          setError('This proposal is out of date. Ask AI Assist to read the rule again.')
+          return
+        }
+        setDraft({ ...target, ...proposal })
       }
     }).catch(e => { if (!controller.signal.aborted) setError(e.message) })
       .finally(() => { if (!controller.signal.aborted) setBusy('') })
     return () => { controller.abort(); root.close() }
-  }, [service])
+  }, [service, proposal])
 
   function select(rule) {
     const next = rule || newRule(accounts)
@@ -192,6 +201,10 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
         <div className="auto-edit">
           <input className="auto-name" aria-label="Rule set name" disabled={!!busy} value={draft.name}
             placeholder="Name (optional)" onChange={e => edit({ name: e.target.value })} />
+          {proposal?.id === draft.id && proposal.version === original.version && dirty &&
+            <details><summary>Proposed by AI Assist · View saved instructions</summary>
+              <p style={{ whiteSpace: 'pre-wrap', maxHeight: '7em', overflow: 'auto' }}>{original.text}</p>
+            </details>}
           <strong>Applies to</strong>
           <div className="auto-accounts">
             {accounts.map(a => <label key={a.id}>

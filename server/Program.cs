@@ -180,7 +180,8 @@ if (mode == "service")
     var aiExecution = new AiExecution(data);
     app.Lifetime.ApplicationStopping.Register(() => aiExecution.Dispose());
     aiExecution.Map(app);
-    var aiTools = new AiTools(app.Services.GetRequiredService<Mailbox>(), store, aiConversations, aiExecution, token);
+    var aiTools = new AiTools(app.Services.GetRequiredService<Mailbox>(), store, aiConversations, aiExecution, token,
+        app.Services.GetRequiredService<MailAutomation>());
     new AiAgent(app.Services.GetRequiredService<Mailbox>(), aiProviders, aiConversations, aiExecution, aiTools).Map(app);
     app.MapGet("/api/v1/ai/usage", () => Results.Ok(AiAssist.Totals(store)));
 

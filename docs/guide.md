@@ -205,6 +205,8 @@ The CLI runs with the mail service user's privileges and uses its own login and 
 
 In mail service mode, **AI Activities** appears after Sent in Favourites with its own unread badge (even while paused). Reports are stored locally in SQLite and never synced to mail providers. Flagging, deleting and searching inside AI Activities affect local reports only; reply, forward, archive and move actions are hidden. Clicking a report's link opens the source message in the normal reader, with a **Back to AI Activities** button that restores report selection, scroll position and filters. If the source message is missing or moved, LiteMail shows **Message unavailable** with a scoped search option. A real IMAP folder named `AI Activity` under an account continues to work normally.
 
+In mailbox AI Assist, ask “Which automations run on Fridays?” or “Change my morning briefing to 8 am and keep the other instructions.” The chat model can read saved rules and propose edits. Choose **Review changes** in the reply to open a draft in Automation. Check the mailboxes, model and instructions, then choose **Save** and **Confirm**. If someone changed the rule in the meantime, request a fresh proposal.
+
 Choose **Automation → New rule set**. Select mailboxes and a model, then describe the work in plain language. Save requests a review. Confirm stores the instructions and the proposed events with the switch in its displayed position. Existing instructions from the previous editor import paused for review.
 
 - **When mail arrives** the model receives each new Inbox message individually, including up to 12,000 bytes of plain text. Initial sync establishes a baseline. Each applicable rule set runs separately.
