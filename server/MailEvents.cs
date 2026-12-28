@@ -8,6 +8,12 @@ sealed partial class MailAutomation
     record Advice(string? Warning);
     record Tool(string ToolName, string? Id, string? Folder, string? Text, string? Subject, bool? Unread);
     record Decision(Tool[] Calls);
+    sealed class EventProgress
+    {
+        public string Step { get; set; } = "Select the automation model";
+        public string NextStep { get; set; } = "Open Automation and check the rule's model and connection.";
+        public List<string> Completed { get; } = [];
+    }
 
     async Task<T> Ask<T>(AiProviders.ResolvedRequest model, string prompt, object input, CancellationToken ct)
     {
@@ -168,11 +174,20 @@ sealed partial class MailAutomation
                     var rule = Find(job.Id);
                     if (rule?.Version == job.Version && Current(rule) && rule.Accounts.Contains(job.Account))
                     {
-                        try { await Run(job, rule, ct); }
+                        var progress = new EventProgress();
+                        try { await Run(job, rule, progress, ct); }
                         catch (Exception ex) when (!ct.IsCancellationRequested)
                         {
+                            var account = store.Accounts().SingleOrDefault(a => a.Id == job.Account);
+                            var trigger = job.Message == null ? "Schedule" : "New Inbox message";
+                            var reason = ex is InvalidOperationException && !string.IsNullOrWhiteSpace(ex.Message)
+                                ? ex.Message : $"LiteMail could not complete this step ({ex.GetType().Name}).";
+                            var completed = progress.Completed.Count == 0
+                                ? "No actions confirmed."
+                                : string.Join("\n", progress.Completed.Select(action => $"- {action}"));
                             history.PublishActivity(job.Key + ":error", "warning", rule.Name + " needs review",
-                                ex is InvalidOperationException ? ex.Message : "Could not finish this event. Check the mailbox before retrying.",
+                                $"Mailbox: {account?.Email ?? job.Account}\nTrigger: {trigger}\nFailed step: {progress.Step}\nError: {reason}\n\n" +
+                                $"Completed actions\n{completed}\n\nWhat to do\n{progress.NextStep}",
                                 accounts: [job.Account]);
                         }
                     }
@@ -207,22 +222,28 @@ sealed partial class MailAutomation
         body = await mailbox.AutomationPeekExcerptAsync(m, 12000, ct)
     };
 
-    async Task Run(Job job, Rule rule, CancellationToken ct)
+    async Task Run(Job job, Rule rule, EventProgress progress, CancellationToken ct)
     {
         var hook = rule.Hooks[job.Hook];
         var model = Resolve(rule);
+        progress.Step = "Open the mailbox";
+        progress.NextStep = "Check that the account is connected, then sync the mailbox.";
+        var account = store.Accounts().SingleOrDefault(a => a.Id == job.Account && a.Enabled)
+            ?? throw new InvalidOperationException("The mailbox is no longer available.");
         var known = new HashSet<string>();
         var context = new List<object>();
         Mail Inbox(string? id) => id != null && known.Contains(id) && store.Find(id) is { Folder: "Inbox" } m &&
             m.Account == job.Account ? m : throw new InvalidOperationException("The message is no longer available in this Inbox.");
         if (job.Message != null)
         {
+            progress.Step = "Read the incoming message";
             known.Add(job.Message);
             context.Add(await ReadMail(Inbox(job.Message), ct));
         }
-        var account = store.Accounts().Single(a => a.Id == job.Account);
         for (int round = 0; round <= 3 && Current(rule); round++)
         {
+            progress.Step = "Get an action plan from the automation model";
+            progress.NextStep = "Open Automation and check the rule's instructions, allowed actions, and model connection.";
             var decision = await Ask<Decision>(model, EventPrompt, new
             {
                 hook, account.Email, context, folders = store.Folders(job.Account),
@@ -239,6 +260,8 @@ sealed partial class MailAutomation
                 foreach (var call in calls)
                 {
                     if (!Current(rule)) return;
+                    progress.Step = call.ToolName == "read" ? "Read a matching Inbox message" : "Search the Inbox";
+                    progress.NextStep = "Sync the mailbox and check that the messages involved are still in the Inbox.";
                     if (call.ToolName == "read") context.Add(await ReadMail(Inbox(call.Id), ct));
                     else
                     {
@@ -257,14 +280,16 @@ sealed partial class MailAutomation
                 }
                 continue;
             }
-            await Apply(job, rule, hook, account, calls, Inbox, ct);
+            await Apply(job, rule, hook, account, calls, Inbox, progress, ct);
             return;
         }
     }
 
     async Task Apply(Job job, Rule rule, Hook hook, Account account, Tool[] calls,
-        Func<string?, Mail> inbox, CancellationToken ct)
+        Func<string?, Mail> inbox, EventProgress progress, CancellationToken ct)
     {
+        progress.Step = "Validate the requested mailbox actions";
+        progress.NextStep = "Open Automation and check the rule's approved folders and actions. Sync the mailbox if a message is missing.";
         foreach (var call in calls)
         {
             if (call.ToolName is "move" or "createFolder" &&
@@ -277,10 +302,27 @@ sealed partial class MailAutomation
         foreach (var call in calls.Distinct())
         {
             if (!Current(rule)) return;
+            progress.Step = call.ToolName switch
+            {
+                "move" => $"Move a message to '{call.Folder}'",
+                "createFolder" => $"Create folder '{call.Folder}'",
+                "flag" => "Flag a message",
+                "markRead" => "Mark a message as read",
+                "markUnread" => "Mark a message as unread",
+                _ => "Publish an AI Activities report"
+            };
+            progress.NextStep = call.ToolName switch
+            {
+                "move" => $"Check that '{call.Folder}' exists in this mailbox and that the message is still in the Inbox. Sync the mailbox before making any remaining changes.",
+                "createFolder" => $"Check whether '{call.Folder}' exists. If it is missing, use New folder under this mailbox and sync.",
+                "report" => "Check AI Activities for the report and restart LiteMail if the problem persists.",
+                _ => "Sync the mailbox and check the message before making any remaining changes."
+            };
             if (call.ToolName == "report")
             {
-                history.PublishActivity(job.Key + ":report:" + reports++, "briefing", call.Subject ?? rule.Name,
-                    call.Text ?? "", accounts: [account.Id]);
+                if (history.PublishActivity(job.Key + ":report:" + reports++, "briefing", call.Subject ?? rule.Name,
+                    call.Text ?? "", accounts: [account.Id]) != null)
+                    progress.Completed.Add("Published an AI Activities report");
                 continue;
             }
             bool ok;
@@ -306,6 +348,7 @@ sealed partial class MailAutomation
                 "markRead" => "Marked message as read",
                 _ => "Marked message as unread"
             });
+            progress.Completed.Add(log[^1]);
         }
         if (log.Count > 0) history.PublishActivity(job.Key, "summary", rule.Name, string.Join("\n", log), accounts: [account.Id]);
     }
