@@ -14,6 +14,7 @@ sealed partial class MailAutomation
         public string NextStep { get; set; } = "Open Automation and check the rule's model and connection.";
         public List<string> Completed { get; } = [];
         public List<ActivityLink> Links { get; } = [];
+        public string? CurrentSubject { get; set; }
         public HashSet<string> Messages { get; } = [];
         public int Searches { get; set; }
         public bool SearchLimited { get; set; }
@@ -24,8 +25,15 @@ sealed partial class MailAutomation
                 (SearchLimited ? "\nAt least one search returned only its first 30 matches." : "");
     }
 
-    static string EventContext(Job job, string mailbox) =>
-        $"Mailbox: {mailbox}\nTrigger: {(job.Message == null ? "Schedule" : "New Inbox message")}";
+    static string EventContext(Job job, string mailbox)
+    {
+        if (job.Message != null) return $"Mailbox: {mailbox}\nTrigger: New Inbox message";
+        var context = $"Mailbox: {mailbox}\nTrigger: Schedule";
+        if (!long.TryParse(job.Key[(job.Key.LastIndexOf(':') + 1)..], out var due)) return context;
+        var scheduled = DateTimeOffset.FromUnixTimeMilliseconds(due).ToLocalTime();
+        return $"{context}\nScheduled for: {scheduled:yyyy-MM-dd HH:mm zzz}" +
+            (Now - due >= 60000 ? "\nThis run started late." : "");
+    }
 
     async Task<T> Ask<T>(AiProviders.ResolvedRequest model, string prompt, object input, CancellationToken ct)
     {
@@ -196,8 +204,9 @@ sealed partial class MailAutomation
                             var completed = progress.Completed.Count == 0
                                 ? "No actions confirmed."
                                 : string.Join("\n", progress.Completed.Select(action => $"- {action}"));
+                            var affected = progress.CurrentSubject == null ? "" : $"Message: {progress.CurrentSubject}\n";
                             history.PublishActivity(job.Key + ":error", "warning", rule.Name + " needs review",
-                                $"{EventContext(job, account?.Email ?? job.Account)}\nFailed step: {progress.Step}\nError: {reason}\n{progress.Coverage}\n\n" +
+                                $"{EventContext(job, account?.Email ?? job.Account)}\n{affected}Failed step: {progress.Step}\nError: {reason}\n{progress.Coverage}\n\n" +
                                 $"Completed actions\n{completed}\n\nWhat to do\n{progress.NextStep}",
                                 links: [.. progress.Links], accounts: [job.Account]);
                         }
@@ -252,7 +261,9 @@ sealed partial class MailAutomation
         {
             progress.Step = "Read the incoming message";
             known.Add(job.Message);
-            context.Add(await ReadMail(Inbox(job.Message), ct));
+            var incoming = Inbox(job.Message);
+            progress.CurrentSubject = DisplaySubject(incoming);
+            context.Add(await ReadMail(incoming, ct));
         }
         for (int round = 0; round <= 3 && Current(rule); round++)
         {
@@ -271,7 +282,10 @@ sealed partial class MailAutomation
                 if (job.Message == null)
                     history.PublishActivity(job.Key, "summary", rule.Name,
                         $"{EventContext(job, account.Email)}\n{progress.Coverage}\n\n" +
-                        "The rule returned no actions for this run. No mailbox changes were made.",
+                        $"Task: {hook.Instruction}\n" + (known.Count > 0
+                            ? "The model proposed no changes or findings for the messages checked."
+                            : progress.Searches > 0 ? "The cached Inbox searches returned no matching messages."
+                            : "The model returned no actions without checking any messages. Review the rule's search permissions and instructions."),
                         accounts: [account.Id]);
                 return;
             }
@@ -329,6 +343,7 @@ sealed partial class MailAutomation
         foreach (var call in calls.Distinct())
         {
             if (!Current(rule)) return;
+            progress.CurrentSubject = null;
             progress.Step = call.ToolName switch
             {
                 "move" => $"Move a message to '{call.Folder}'",
@@ -348,15 +363,23 @@ sealed partial class MailAutomation
             if (call.ToolName == "report")
             {
                 var subject = string.IsNullOrWhiteSpace(call.Subject) ? rule.Name : call.Subject.Trim();
+                var findings = call.Text!.Trim();
                 var sources = progress.Messages.Select(store.Find)
-                    .OfType<Mail>().Where(mail => mail.Account == account.Id && mail.Folder == "Inbox")
+                    .OfType<Mail>().Where(mail => mail.Account == account.Id && mail.Folder == "Inbox" &&
+                        !string.IsNullOrWhiteSpace(mail.Subject) && findings.Contains(mail.Subject, StringComparison.OrdinalIgnoreCase))
                     .Take(5).ToArray();
                 var sourceList = sources.Length == 0 ? "" : "\n\nInbox references (up to 5)\n" +
                     string.Join("\n", sources.Select(mail => $"- {DisplaySubject(mail)}"));
                 var links = sources.Select(mail =>
                     new ActivityLink($"Open {DisplaySubject(mail)}", account.Id, mail.Id, "Inbox", mail.Subject)).ToArray();
-                if (history.PublishActivity(job.Key + ":report:" + reports++, "briefing", subject,
-                    $"{eventContext}\nRule: {rule.Name}\n{progress.Coverage}\n\nFindings\n{call.Text!.Trim()}{sourceList}",
+                var incomplete = findings.TrimEnd('.', '!').ToLowerInvariant() is "ready" or "done" or "ok" or "completed" or "success"
+                    || (progress.Messages.Count == 0 && progress.Searches == 0 && hook.Tools.Contains("search"));
+                var result = incomplete
+                    ? $"The model supplied no verifiable mail findings.\nModel response: {findings}\n\nWhat to do\nCheck the Inbox manually. Open Automation and review the rule's search instructions."
+                    : $"Findings\n{findings}{sourceList}";
+                if (history.PublishActivity(job.Key + ":report:" + reports++, incomplete ? "warning" : "briefing",
+                    incomplete ? subject + " needs review" : subject,
+                    $"{eventContext}\nRule: {rule.Name}\nTask: {hook.Instruction}\n{progress.Coverage}\n\n{result}",
                     links, [account.Id]) != null)
                     progress.Completed.Add("Published an AI Activities report");
                 continue;
@@ -370,6 +393,7 @@ sealed partial class MailAutomation
             else
             {
                 message = inbox(call.Id);
+                progress.CurrentSubject = DisplaySubject(message);
                 if (call.ToolName == "move")
                     (ok, _, destinationId, error) = await mailbox.AutomationMoveAsync(account.Id, message.Id, "Inbox", call.Folder!, false, ct);
                 else

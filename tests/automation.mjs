@@ -333,7 +333,7 @@ try {
   try {
     await post('toggle', { ...paused, enabled: true })
     db.prepare('UPDATE mail_timers SET due=? WHERE id=? AND hook=2').run(Date.now() + 300, rule.id)
-    respond({ calls: [{ toolName: 'report', subject: 'Month end', text: 'Ready' }] })
+    respond({ calls: [{ toolName: 'report', subject: 'Month end', text: 'The monthly review is due today.' }] })
     // A change to a separate rule wakes the worker to pick up the earlier deadline.
     const secondRule = (await api('automation/sets')).json.find(item => item.id !== rule.id)
     await post('toggle', { ...secondRule, enabled: false })
@@ -341,6 +341,19 @@ try {
     while (Date.now() < deadline && !db.prepare('SELECT 1 FROM ai_activity').get())
       await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(db.prepare('SELECT subject FROM ai_activity').get()?.subject, 'Month end')
+    assert(db.prepare('SELECT min(due) AS due FROM mail_timers').get().due > Date.now())
+    await stopServer()
+    const missed = Date.now() - 3600000
+    db.prepare('UPDATE mail_timers SET due=? WHERE id=? AND hook=2').run(missed, rule.id)
+    respond({ calls: [{ toolName: 'report', subject: 'Catch up', text: 'Ready' }] })
+    await startServer()
+    const catchUp = db.prepare("SELECT body FROM ai_activity WHERE subject='Catch up needs review'")
+    const timeout = Date.now() + 4000
+    while (!catchUp.get() && Date.now() < timeout)
+      await new Promise(resolve => setTimeout(resolve, 50))
+    assert.match(catchUp.get()?.body, /Scheduled for:.*\nThis run started late\./)
+    assert.match(catchUp.get().body, /Task: Prepare report[\s\S]*What to do/)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mail_events WHERE key LIKE ?').get('%:schedule:' + missed).n, 1)
     assert(db.prepare('SELECT min(due) AS due FROM mail_timers').get().due > Date.now())
     assert.equal((await post('delete', { ...paused, version: paused.version + 1 })).length, 1)
   } finally { db.close() }
