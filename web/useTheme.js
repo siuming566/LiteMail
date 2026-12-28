@@ -18,6 +18,15 @@ export function applyTheme(base, stylesheet = '') {
   window.chrome?.webview?.postMessage('theme:' + base)
 }
 
+async function loadThemes() {
+  // Avoid creating a local database just to use the built-in themes.
+  if (indexedDB.databases) {
+    const databases = await indexedDB.databases()
+    if (!databases.some((db) => db.name === 'keyval-store')) return
+  }
+  return get(storageKey)
+}
+
 export function useTheme() {
   const [saved, update] = useState({
     selected: document.documentElement.dataset.theme,
@@ -35,9 +44,9 @@ export function useTheme() {
   const next = themes[(index + 1) % themes.length]
 
   useEffect(() => {
-    get(storageKey)
+    loadThemes()
       .then((stored) => {
-        if (stored) update(stored)
+        if (stored?.custom.length) update(stored)
       })
       .catch(() => setError('Could not load saved themes.'))
       .finally(() => setReady(true))
@@ -66,7 +75,7 @@ export function useTheme() {
     setError('')
     try {
       const state = await edit()
-      await set(storageKey, state)
+      if (state.custom.length || saved.custom.length) await set(storageKey, state)
       localStorage.setItem(
         'theme',
         [...builtIn, ...state.custom].find(
