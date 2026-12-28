@@ -78,6 +78,20 @@ sealed class AiTools(
             new("get_automation_rule", "Read one automation by id including instructions, model, effort, events and approved actions.", false,
                 Fn("get_automation_rule", "Read the current automation rule set.",
                     new { id = Prop("string", "Rule set ID") }, ["id"])),
+            new("create_automation_rule", "Prepare a new rule for review. Required text (complete instructions). Optional name and accounts (array of IDs from list_accounts). User chooses model and confirms.", true,
+                Fn("create_automation_rule", "Prepare a new automation for user review.", new
+                {
+                    text = Prop("string", "Complete instructions including timing and exceptions"),
+                    name = Prop("string", "Short title"),
+                    accounts = Prop("array", "Selected mailbox IDs", new { type = "string" })
+                }, ["text"])),
+            new("set_automation_enabled", "Offer a one-click chat button to enable or pause a saved rule. Required id, version and enabled (boolean). The user clicks to apply.", true,
+                Fn("set_automation_enabled", "Request an enable or pause action in chat.", new
+                {
+                    id = Prop("string", "Rule set ID"),
+                    version = Prop("integer", "Current rule version"),
+                    enabled = Prop("boolean", "True to enable, false to pause")
+                }, ["id", "version", "enabled"])),
             new("edit_automation_rule", "Propose edits for review. Required: id, version from get_automation_rule. Optional: text (complete replacement instructions), name, accounts (array of account IDs), effort, connectionId and familyId. Omitted fields stay unchanged. Never saves or activates.", true,
                 Fn("edit_automation_rule", "Prepare changes in the Automation editor for user confirmation.", new
                 {
@@ -273,7 +287,8 @@ sealed class AiTools(
         {
             return tool switch
             {
-                "list_automation_rules" or "get_automation_rule" or "edit_automation_rule" => automation.ChatTool(tool, args),
+                "list_automation_rules" or "get_automation_rule" or "edit_automation_rule" or
+                "create_automation_rule" or "set_automation_enabled" => automation.ChatTool(tool, args),
                 "list_accounts" => ListAccounts(),
                 "list_folders" => ListFolders(args, ctx),
                 "get_selection" => GetSelection(ctx),

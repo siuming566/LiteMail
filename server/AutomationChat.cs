@@ -3,7 +3,7 @@ using System.Text.Json;
 sealed partial class MailAutomation
 {
     internal record Proposal(string Id, int Version, string Name, string Text, string[] Accounts,
-        string ConnectionId, string FamilyId, string? Effort);
+        string ConnectionId, string FamilyId, string? Effort, bool? RequestedEnabled = null);
 
     internal AiTools.ToolOutcome ChatTool(string tool, JsonElement args)
     {
@@ -21,6 +21,18 @@ sealed partial class MailAutomation
         }
 
         static AiTools.ToolOutcome Fail(string error) => new(false, error, new { error }, error);
+        if (tool == "create_automation_rule")
+        {
+            var text = AiMailTools.Str(args, "text");
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 12000)
+                return Fail("Supply complete instructions up to 12,000 characters.");
+            var ids = AiMailTools.StrArray(args, "accounts").Distinct().ToArray();
+            if (ids.Any(key => mailbox.AgentAccount(key) is not { Enabled: true }))
+                return Fail("Select connected mailbox IDs from list_accounts.");
+            var title = AiMailTools.Str(args, "name") ?? "";
+            return new(true, "Prepared a new automation for review",
+                new Proposal("", 0, title, text, ids, "", "", null));
+        }
         var id = AiMailTools.Str(args, "id");
         if (string.IsNullOrEmpty(id) || Find(id) is not { } current)
             return Fail("Rule set unavailable. List the current rules.");
@@ -32,6 +44,17 @@ sealed partial class MailAutomation
 
         if (AiMailTools.Int(args, "version") != current.Version)
             return Fail("This rule changed. Read the current version before proposing edits.");
+        if (tool == "set_automation_enabled")
+        {
+            if (AiMailTools.Bool(args, "enabled") is not bool enabled)
+                return Fail("Specify enabled as true or false.");
+            if (enabled == current.Enabled)
+                return new(true, "Rule already in the requested state", new { current.Name, current.Enabled });
+            if (enabled && (current.Hooks.Length == 0 || !Available(current)))
+                return Fail("Review this rule and its mailboxes in Automation before enabling.");
+            return new(true, $"Awaiting approval to {(enabled ? "enable" : "pause")} {current.Name}",
+                new Proposal(id, current.Version, current.Name, "", [], "", "", null, enabled));
+        }
         if (args.EnumerateObject().Any(p => p.Name is not ("id" or "version" or "text" or "name" or
             "accounts" or "connectionId" or "familyId" or "effort")))
             return Fail("Only the instructions, name, mailboxes, model and effort can be edited.");

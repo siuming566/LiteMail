@@ -96,6 +96,13 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
     const controller = new AbortController()
     service.api('automation/sets', { signal: controller.signal }).then(items => {
       setRules(items)
+      if (proposal?.id === '' && proposal.version === 0) {
+        setDraft(current => ({
+          ...current, name: proposal.name, text: proposal.text,
+          accounts: proposal.accounts.length ? proposal.accounts : current.accounts,
+        }))
+        return
+      }
       const target = proposal && items.find(item => item.id === proposal.id)
       const saved = target || items[0]
       if (saved) {
@@ -201,7 +208,7 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
         <div className="auto-edit">
           <input className="auto-name" aria-label="Rule set name" disabled={!!busy} value={draft.name}
             placeholder="Name (optional)" onChange={e => edit({ name: e.target.value })} />
-          {proposal?.id === draft.id && proposal.version === original.version && dirty &&
+          {draft.id && proposal?.id === draft.id && proposal.version === original.version && dirty &&
             <details><summary>Proposed by AI Assist · View saved instructions</summary>
               <p style={{ whiteSpace: 'pre-wrap', maxHeight: '7em', overflow: 'auto' }}>{original.text}</p>
             </details>}

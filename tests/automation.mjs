@@ -292,6 +292,8 @@ try {
     { tool: 'get_automation_rule', arguments: { id: rule.id } },
     { tool: 'edit_automation_rule', arguments: changes },
     { tool: 'edit_automation_rule', arguments: { ...changes, version: 0 } },
+    { tool: 'create_automation_rule', arguments: { accounts: [accountId], text: 'Flag invoices' } },
+    { tool: 'set_automation_enabled', arguments: { id: rule.id, version: rule.version, enabled: false } },
     { answer: 'Review the proposed changes.' },
   ]
   modelHandler = () => ({ content: JSON.stringify(turns.shift() || { answer: 'Done' }) })
@@ -304,7 +306,10 @@ try {
   const events = (await stream.text()).split('\n').filter(line => line.startsWith('data:'))
     .map(line => JSON.parse(line.slice(5)))
   const steps = events.find(event => event.message?.activity)?.message.activity
-  assert.deepEqual(steps?.map(step => step.ok), [true, true, true, false])
+  assert.deepEqual(steps?.map(step => step.ok), [true, true, true, false, true, true])
+  assert.equal(steps[4].proposal.text, 'Flag invoices')
+  assert.equal(steps[5].proposal.requestedEnabled, false)
+  assert.equal((await api('automation/sets')).json.length, 1)
   assert.equal(steps[2].proposal.text, changes.text)
   assert.equal(steps[2].proposal.familyId, draft.familyId)
   assert.equal((await api('automation/sets')).json[0].text, draft.text)

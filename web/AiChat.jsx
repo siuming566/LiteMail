@@ -25,6 +25,38 @@ import { useAiChat } from './useAiChat'
 import AiActivity from './AiActivity'
 import './ai-chat.css'
 
+function AutomationAction({ proposal, service, onUiAction }) {
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { id, version, name, requestedEnabled } = proposal
+  if (typeof requestedEnabled !== 'boolean') {
+    return (
+      <button className="primary"
+        onClick={() => onUiAction({ kind: 'review_automation', proposal })}>
+        {id ? 'Review changes' : 'Review new rule'}{name && ' · ' + name}
+      </button>
+    )
+  }
+  async function apply() {
+    setBusy(true)
+    try {
+      await service.api('automation/toggle', {
+        method: 'POST', body: { id, version, enabled: requestedEnabled },
+      })
+      setStatus((requestedEnabled ? 'Enabled' : 'Paused') + ' · ' + name)
+    } catch (error) {
+      setStatus(error.status === 409 ? 'Rule changed. Ask for its current status.' : error.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return status ? <div role="status">{status}</div> : (
+    <button className="primary" disabled={busy} onClick={apply}>
+      {requestedEnabled ? 'Enable' : 'Pause'} · {name}
+    </button>
+  )
+}
+
 export default function AiChat({
   service,
   visible,
@@ -259,10 +291,8 @@ export default function AiChat({
             )}
             <div className="ai-msg-text">{msg.text}</div>
             {msg.role === 'assistant' && msg.activity?.filter(step => step.ok && step.proposal).map(step => (
-              <button key={step.id} className="primary"
-                onClick={() => onUiAction({ kind: 'review_automation', proposal: step.proposal })}>
-                Review changes · {step.proposal.name}
-              </button>
+              <AutomationAction key={step.id} proposal={step.proposal}
+                service={service} onUiAction={onUiAction} />
             ))}
             {msg.statusNote && msg.stopped && (
               <div className="ai-msg-note">{msg.statusNote}</div>
