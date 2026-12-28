@@ -1,4 +1,4 @@
-import { useTheme } from './useTheme.js'
+import { applyTheme, useTheme } from './useTheme.js'
 import React, {
   Suspense,
   lazy,
@@ -60,8 +60,7 @@ import './style.css'
 
 const AiChat = lazy(() => import('./AiChat'))
 
-document.documentElement.dataset.theme =
-  localStorage.getItem('theme') || 'light'
+applyTheme(localStorage.getItem('theme') === 'dark' ? 'dark' : 'light')
 
 const icons = {
   Inbox,
@@ -813,7 +812,6 @@ function App({ initial, service, records = [], test }) {
       ? (appearance.dark ?? dark)
       : dark && newsletter !== m?.id
   useEffect(() => {
-    window.chrome?.webview?.postMessage(dark ? 'theme:dark' : 'theme:light')
     setAppearance({})
   }, [dark])
   const aiContext = useMemo(
