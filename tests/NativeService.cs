@@ -101,19 +101,33 @@ internal sealed partial class MailWindow
             window.Close();
         }
         Console.WriteLine("Verified tray minimize, restore and authenticated notification preview.");
+        var themeFile = Path.Combine(profile.FullName, "native.theme");
+        main.RestoreTheme(themeFile);
         await main.view.ExecuteScriptAsync("localStorage.setItem('theme', 'dark')");
         main.view.Reload();
         await Smoke.WaitFor(main, "document.querySelector('[role=status]')?.textContent.includes('Opening mailbox')");
         for (var i = 0; i < 40 && !main.darkTitle; i++) await Task.Delay(50);
         if (!main.darkTitle) throw new Exception("Saved dark title theme was not applied during startup.");
+        using (var fresh = new MailWindow(new Size(680, 550)))
+        {
+            fresh.RestoreTheme(themeFile);
+            if (!fresh.darkTitle) throw new Exception("Native window did not restore dark theme before WebView2 initialization.");
+        }
         startup.SetResult(service);
         await Smoke.WaitFor(main, "window.liteMailAuthorized && !!document.querySelector('.split button')");
         await main.view.ExecuteScriptAsync("document.querySelector('[title=\"Use light theme\"]').click()");
         for (var i = 0; i < 40 && main.darkTitle; i++) await Task.Delay(50);
-        if (main.darkTitle) throw new Exception("Light title theme was not delivered.");
+        if (main.darkTitle || File.ReadAllText(themeFile) != "light")
+            throw new Exception("Light title theme was not delivered and saved.");
         await Smoke.WaitFor(main, """
             document.querySelectorAll('.address-row').length===2 &&
             document.querySelector('iframe.mail-document')?.contentDocument?.querySelector('td')?.textContent==='中文測試'
+            """);
+        await Smoke.WaitFor(main, """
+            ['.title strong', '.row strong', '.person strong'].every(selector => {
+                const label = document.querySelector(selector);
+                return label && getComputedStyle(label).color === 'rgb(0, 0, 0)';
+            })
             """);
         await Smoke.WaitFor(main, """
             (() => {

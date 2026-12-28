@@ -46,7 +46,7 @@ internal sealed partial class MailWindow
             string data = e.TryGetWebMessageAsString();
             if (data is "theme:dark" or "theme:light")
             {
-                SetTitleTheme(data == "theme:dark");
+                RememberTheme(data[6..]);
                 return;
             }
             if (data.StartsWith("unread:", StringComparison.Ordinal) &&

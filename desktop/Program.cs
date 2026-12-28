@@ -11,6 +11,28 @@ internal sealed partial class MailWindow : Form
     readonly HashSet<MailWindow> editors = [];
     bool allowClose;
     bool darkTitle;
+    string? themePath;
+    string? savedTheme;
+
+    void RestoreTheme(string path)
+    {
+        themePath = path;
+        try { savedTheme = File.ReadAllText(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        SetTitleTheme(savedTheme == "dark");
+    }
+
+    void RememberTheme(string theme)
+    {
+        SetTitleTheme(theme == "dark");
+        if (themePath == null || savedTheme == theme) return;
+        try
+        {
+            File.WriteAllText(themePath, theme);
+            savedTheme = theme;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
@@ -54,20 +76,26 @@ internal sealed partial class MailWindow : Form
             catch (Exception) { /* ShowArrival can still use the Windows tray. */ }
             args = [];
         }
+        var demo = args is ["--demo"];
+        var local = args is [] or ["--local"];
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "LiteMail", demo ? "WebView2" : "ServiceProfile");
+        main.RestoreTheme(profile + ".theme");
+        var startup = new Label
+        {
+            Dock = DockStyle.Fill, Text = "Opening LiteMail…",
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = main.darkTitle ? Color.FromArgb(33, 37, 43) : SystemColors.Window,
+            ForeColor = main.darkTitle ? Color.FromArgb(213, 221, 230) : SystemColors.WindowText
+        };
+        main.BackColor = startup.BackColor;
+        main.view.DefaultBackgroundColor = startup.BackColor;
+        main.Controls.Add(startup);
+        startup.BringToFront();
         main.Shown += async (_, _) =>
         {
             try
             {
-                var startup = new Label
-                {
-                    Dock = DockStyle.Fill, Text = "Opening LiteMail…",
-                    TextAlign = ContentAlignment.MiddleCenter,
-                    BackColor = SystemColors.Window, ForeColor = SystemColors.WindowText
-                };
-                main.Controls.Add(startup);
-                startup.BringToFront();
-                var demo = args is ["--demo"];
-                var local = args is [] or ["--local"];
                 async Task<MailService?> StartService()
                 {
                     var service = await Task.Run(() => MailService.Open(args));
@@ -87,8 +115,6 @@ internal sealed partial class MailWindow : Form
                     requested = true;
                     return pending;
                 }
-                var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "LiteMail", demo ? "WebView2" : "ServiceProfile");
                 var environment = await CoreWebView2Environment.CreateAsync(null, profile);
                 if (main.IsDisposed) return;
                 await main.Initialize(environment);

@@ -124,12 +124,14 @@ small {
   padding: 0 1.3rem;
   gap: 0.65rem;
 }
-.title strong,
 aside b,
-.row strong,
-.person strong,
 aside .activity-icon {
   color: light-dark(#946200, #ffd43b);
+}
+.title strong,
+.row strong,
+.person strong {
+  color: light-dark(#000, #d5dde6);
 }
 h1,
 h2 {
