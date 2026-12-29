@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export function useActivityMailbox(service, active, { q, unread, sort }) {
+export function useActivityMailbox(service, active, { q, unread, sort, remoteUnread }) {
   const [list, setList] = useState({ activities: [], more: false, unreadCount: 0 })
   const [offset, setOffset] = useState(0)
   const [selectedId, setSelectedId] = useState(null)
@@ -51,7 +51,7 @@ export function useActivityMailbox(service, active, { q, unread, sort }) {
         if (!signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [service, active, q, unread, sort, offset, tick])
+  }, [service, active, q, unread, sort, offset, tick, remoteUnread])
 
   const row = list.activities.find((a) => a.id === selectedId) || list.activities[0] || null
   const currentId = row?.id || null

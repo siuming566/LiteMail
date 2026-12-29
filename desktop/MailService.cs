@@ -194,8 +194,12 @@ internal sealed class MailService : IDisposable
             await response.Content.CopyToAsync(body, timeout.Token);
             body.Position = 0;
             var type = json ? "application/json" : "application/octet-stream";
+            const string unreadHeader = "X-LiteMail-Activity-Unread";
+            var activityHeader = response.Headers.TryGetValues(unreadHeader, out var values) &&
+                int.TryParse(values.FirstOrDefault(), out var count) && count >= 0
+                ? $"{unreadHeader}: {count}\r\n" : "";
             e.Response = core.Environment.CreateWebResourceResponse(body, (int)response.StatusCode,
-                response.IsSuccessStatusCode ? "OK" : "Error", headers + "Content-Type: " + type);
+                response.IsSuccessStatusCode ? "OK" : "Error", headers + activityHeader + "Content-Type: " + type);
         }
         catch (Exception)
         {

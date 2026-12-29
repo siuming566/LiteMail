@@ -65,6 +65,40 @@
   border: 1px solid var(--line);
 }
 
+.activity-report {
+  display: grid;
+  gap: 1.1rem;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  padding: 0.5rem;
+  max-width: 84ch;
+}
+.activity-report h3 {
+  font-size: 1.05em;
+  margin: 0 0 0.35rem;
+}
+.activity-report ul {
+  margin: 0;
+  padding-inline-start: 1.3em;
+}
+.activity-report .activity-next {
+  border-inline-start: 3px solid var(--blue);
+  padding-inline-start: 0.8rem;
+}
+.activity-report dl {
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 0.8rem;
+  font-size: 0.93em;
+}
+.activity-report dl div {
+  display: grid;
+  grid-template-columns: min(40%, 13em) 1fr;
+  gap: 0.8em;
+  padding-block: 0.16em;
+}
+.activity-report dt { font-weight: 600; }
+.activity-report dd { margin: 0; }
 .activity-body-text {
   white-space: pre-wrap;
   line-height: 1.5;
