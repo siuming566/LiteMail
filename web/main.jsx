@@ -1,3 +1,5 @@
+import { Marked } from 'marked'
+import DOMPurify from 'dompurify'
 import { applyTheme, useTheme } from './useTheme.js'
 import React, {
   Suspense,
@@ -80,6 +82,25 @@ const time = (date) =>
 const recipient = (m) => ['Sent', 'Drafts'].includes(m.folder)
 const sender = (m) => (recipient(m) ? m.to || 'No recipient' : m.name)
 const title = (m) => m.subject || '(No subject)'
+const activityMarkdown = new Marked({
+  breaks: true,
+  renderer: { html: () => '', image: () => '' },
+})
+
+function ActivityMarkdown({ text }) {
+  const html = useMemo(() => DOMPurify.sanitize(activityMarkdown.parse(text), {
+    ALLOWED_TAGS: [
+      'p', 'br', 'hr', 'strong', 'em', 'del', 'blockquote', 'pre', 'code',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
+      'table', 'thead', 'tbody', 'tr', 'th', 'td',
+    ],
+    ALLOWED_ATTR: [],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  }), [text])
+  return <div className="activity-markdown" dangerouslySetInnerHTML={{ __html: html }} />
+}
+
 function ActivityReport({ body = '', hasLinks }) {
   const lines = body.replaceAll('\r\n', '\n').split('\n')
   const details = []
@@ -100,7 +121,11 @@ function ActivityReport({ body = '', hasLinks }) {
       details.push([field[1], field[2]])
       continue
     }
-    const heading = line.match(/^(Findings|What to do|Completed actions|Inbox references \(up to 5\)|Needs attention|Upcoming dates|Updates):?$/)
+    if (current?.title === 'Findings' && line !== 'Inbox references (up to 5)') {
+      current.lines.push(line)
+      continue
+    }
+    const heading = line.match(/^(Findings|What to do|Completed actions|Inbox references \(up to 5\))$/)
     if (heading || (!current && line.trim())) {
       current = { title: heading?.[1] || '', lines: [] }
       sections.push(current)
@@ -112,10 +137,11 @@ function ActivityReport({ body = '', hasLinks }) {
       {sections.map(({ title, lines }, index) => {
         const text = lines.join('\n').trim()
         if (!text || (hasLinks && title.startsWith('Inbox references'))) return null
+        if (title === 'Findings') return <ActivityMarkdown key={index} text={text} />
         const items = text.split('\n').filter(item => item.trim())
         return (
           <div key={index} className={title === 'What to do' ? 'activity-next' : undefined}>
-            <h3>{title === 'Findings' ? 'At a glance' : title || (text.startsWith('Error: ') ? 'What went wrong' : 'Summary')}</h3>
+            <h3>{title || (text.startsWith('Error: ') ? 'What went wrong' : 'Summary')}</h3>
             {items.every(item => item.startsWith('- ')) ? (
               <ul>{items.map((item, i) => <li key={i}>{item.slice(2)}</li>)}</ul>
             ) : <p className="activity-body-text">{text}</p>}

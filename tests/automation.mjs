@@ -372,12 +372,19 @@ try {
     }
     const briefing = await runBriefing([
       { calls: [] },
-      { calls: [{ toolName: 'search', text: 'absent-example-123' }] },
+      { calls: [{ toolName: 'search', sender: 'shop.example', endDate: '2000-01-01' }] },
       { calls: [{ toolName: 'report', text: 'Ready' }] },
       { calls: [{ toolName: 'report', text: 'No matching messages in the cached Inbox.' }] },
     ], 4)
     assert.equal(briefing.kind, 'briefing')
     assert.match(briefing.body, /Cached Inbox searches: 1[\s\S]*No matching messages/)
+    assert.match(briefing.body, /Distinct messages considered: 0/)
+    const filtered = await runBriefing([
+      { calls: [{ toolName: 'search', sender: 'SHOP.example', unread: false,
+        startDate: '2000-01-01', endDate: '2099-12-31' }] },
+      { calls: [{ toolName: 'report', text: '## Purchases\n\n- **Receipt** #9912' }] },
+    ], 2)
+    assert.match(filtered.body, /Distinct messages considered: 1[\s\S]*## Purchases\n\n- \*\*Receipt\*\*/)
     const stalled = await runBriefing([], 3)
     assert.equal(stalled.kind, 'warning')
     assert.match(stalled.body, /two corrections/)

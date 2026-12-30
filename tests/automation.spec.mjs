@@ -72,7 +72,7 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
       kind: 'briefing',
       subject: 'Morning briefing',
       preview: 'Two Example enquiries need review.',
-      body: 'Two Example enquiries need review.\nOne GitHub comment mentions you.',
+      body: 'Findings\n## Enquiries\n\n- **Two** need review.\n\n| Topic | Count |\n| --- | --- |\n| GitHub | 1 |\n\n<img src="/tracker">[unsafe](javascript:alert(1))',
       links: [
         {
           label: 'Open discussion email',
@@ -290,8 +290,13 @@ test('AI Activities virtual mailbox, real folder collision, linked mail and Rule
   expect(messageHits.length).toBe(msgCountBefore)
   expect(discoverHits.length).toBe(discCountBefore)
 
-  // Local report opens and renders plain text + server-owned links.
+  // The model controls Markdown formatting, but only server-owned links are active.
   await expect(page.locator('article h1')).toHaveText('Morning briefing')
+  const report = page.locator('.activity-markdown')
+  await expect(report.locator('h2')).toHaveText('Enquiries')
+  await expect(report.locator('li strong')).toHaveText('Two')
+  await expect(report.locator('td').first()).toHaveText('GitHub')
+  await expect(report.locator('img, a')).toHaveCount(0)
   await expect(page.locator('.activity-link-btn', { hasText: 'Open discussion email' })).toBeVisible()
 
   await page.getByRole('button', { name: 'AI', exact: true }).click()
