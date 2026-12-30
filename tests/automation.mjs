@@ -355,6 +355,32 @@ try {
     assert.match(catchUp.get().body, /Task: Prepare report[\s\S]*What to do/)
     assert.equal(db.prepare('SELECT count(*) AS n FROM mail_events WHERE key LIKE ?').get('%:schedule:' + missed).n, 1)
     assert(db.prepare('SELECT min(due) AS due FROM mail_timers').get().due > Date.now())
+    async function runBriefing(replies, expectedCalls) {
+      await stopServer()
+      const due = Date.now() - 1000
+      db.prepare('UPDATE mail_timers SET due=? WHERE id=? AND hook=0').run(due, rule.id)
+      let requests = 0
+      modelHandler = () => ({ content: JSON.stringify(replies[requests++] ?? { calls: [] }) })
+      await startServer()
+      const result = db.prepare('SELECT kind,body FROM ai_activity WHERE report_key LIKE ?')
+      const key = '%:schedule:' + due + ':%'
+      const deadline = Date.now() + 5000
+      while (!result.get(key) && Date.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      assert.equal(requests, expectedCalls)
+      return result.get(key)
+    }
+    const briefing = await runBriefing([
+      { calls: [] },
+      { calls: [{ toolName: 'search', text: 'absent-example-123' }] },
+      { calls: [{ toolName: 'report', text: 'Ready' }] },
+      { calls: [{ toolName: 'report', text: 'No matching messages in the cached Inbox.' }] },
+    ], 4)
+    assert.equal(briefing.kind, 'briefing')
+    assert.match(briefing.body, /Cached Inbox searches: 1[\s\S]*No matching messages/)
+    const stalled = await runBriefing([], 3)
+    assert.equal(stalled.kind, 'warning')
+    assert.match(stalled.body, /two corrections/)
     assert.equal((await post('delete', { ...paused, version: paused.version + 1 })).length, 1)
   } finally { db.close() }
   failMode = '500'

@@ -7,7 +7,7 @@ sealed partial class MailAutomation
     record Draft(string Account, string Subject, string Body, string To, string Cc, string[] Files);
     record Advice(string? Warning);
     record Tool(string ToolName, string? Id, string? Folder, string? Text, string? Subject, bool? Unread);
-    record Decision(Tool[] Calls);
+    record Decision(Tool[] Calls, string? UnmetCondition = null);
     sealed class EventProgress
     {
         public string Step { get; set; } = "Select the automation model";
@@ -234,6 +234,13 @@ sealed partial class MailAutomation
         or senders and any follow-up supported by the evidence. If there are no findings, describe what you checked
         and what the results show. Never use a placeholder or claim that a requested change already happened.
         For scheduled events, request search with optional text (literal) and unread boolean, or read with id.
+        For a scheduled mail task first return {"calls":[{"toolName":"search"}]} or choose your own filters.
+        Choose which matches need more detail via {"calls":[{"toolName":"read","id":"exact result id"}]}.
+        To finish a summary return {"calls":[{"toolName":"report","subject":"...","text":"actual findings"}]}.
+        Even zero matches need a summary unless the instruction explicitly makes reporting conditional.
+        Only if an explicit condition for reporting was unmet, return {"calls":[],"unmetCondition":"explain why"}.
+        Check dates against now. Use only approved tools. Follow correction if supplied. When lookupsRemaining
+        is zero, finish from the available evidence and explain any gaps. No proposed action has executed yet.
         Request lookup tools alone, then decide using their results. Up to three lookup rounds. Search covers recent
         cached Inbox matches. Mention limited coverage for incomplete results. Do not claim actions you cannot perform.
         """;
@@ -265,7 +272,15 @@ sealed partial class MailAutomation
             progress.CurrentSubject = DisplaySubject(incoming);
             context.Add(await ReadMail(incoming, ct));
         }
-        for (int round = 0; round <= 3 && Current(rule); round++)
+        const int maxLookups = 3;
+        const int maxCorrections = 2;
+        var lookupRounds = 0;
+        var corrections = 0;
+        string? correction = null;
+        var searchRequired = hook.Event == "schedule" && hook.Tools.Contains("search");
+        var briefing = searchRequired && hook.Tools.Contains("report") &&
+            hook.Tools.All(tool => tool is "search" or "read" or "report");
+        while (Current(rule))
         {
             progress.Step = "Get an action plan from the automation model";
             progress.NextStep = "Open Automation and check the rule's instructions, allowed actions, and model connection.";
@@ -273,27 +288,45 @@ sealed partial class MailAutomation
             {
                 hook, account.Email, context, folders = store.Folders(job.Account),
                 now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, AutomationSchedule.ResolveTimeZone(rule.Timezone)),
-                lookupsRemaining = 3 - round
+                correction, lookupsRemaining = maxLookups - lookupRounds
             }, ct);
             if (decision.Calls is not { Length: <= 25 } calls || calls.Any(t => t == null || !hook.Tools.Contains(t.ToolName)))
                 throw new InvalidOperationException("The model requested an unsupported or unapproved action.");
+            var lookups = calls.Where(t => t.ToolName is "search" or "read").ToArray();
+            correction = null;
+            if (lookups.Length > 8)
+                throw new InvalidOperationException("The model requested more than eight lookups in one round.");
+            if (lookups.Length > 0 && lookupRounds >= maxLookups)
+                correction = "The lookup limit was reached. Return the final result using only the evidence already supplied.";
+            else if (searchRequired && progress.Searches == 0 && !lookups.Any(t => t.ToolName == "search"))
+                correction = "No Inbox search was requested. Request search now, choosing filters for this task.";
+            else if (briefing && calls.Length == 0 && string.IsNullOrWhiteSpace(decision.UnmetCondition))
+                correction = "The Inbox was searched but the report is missing. Return a report with findings or explain the empty results.";
+            else if (lookups.Length == 0 && searchRequired && calls.Any(t => t.ToolName == "report" && IsPlaceholder(t.Text)))
+                correction = "The report lacks findings. Supply a specific summary based on the search results.";
+            if (correction != null)
+            {
+                if (++corrections > maxCorrections)
+                    throw new InvalidOperationException($"The model failed to finish after two corrections. {correction}");
+                continue;
+            }
             if (calls.Length == 0)
             {
                 if (job.Message == null)
                     history.PublishActivity(job.Key, "summary", rule.Name,
                         $"{EventContext(job, account.Email)}\n{progress.Coverage}\n\n" +
-                        $"Task: {hook.Instruction}\n" + (known.Count > 0
+                        $"Task: {hook.Instruction}\n" + (briefing ? $"Reporting condition unmet: {decision.UnmetCondition}" : known.Count > 0
                             ? "The model proposed no changes or findings for the messages checked."
                             : progress.Searches > 0 ? "The cached Inbox searches returned no matching messages."
                             : "The model returned no actions without checking any messages. Review the rule's search permissions and instructions."),
                         accounts: [account.Id]);
                 return;
             }
-            if (calls.Any(t => t.ToolName is "search" or "read"))
+            if (lookups.Length > 0)
             {
-                if (round == 3 || calls.Length > 8 || calls.Any(t => t.ToolName is not ("search" or "read")))
-                    throw new InvalidOperationException("The model exceeded the lookup limit or mixed lookups with actions.");
-                foreach (var call in calls)
+                // Discard any proposed writes until the model has seen the lookup results.
+                lookupRounds++;
+                foreach (var call in lookups)
                 {
                     if (!Current(rule)) return;
                     progress.Step = call.ToolName == "read" ? "Read a matching Inbox message" : "Search the Inbox";
@@ -312,7 +345,7 @@ sealed partial class MailAutomation
                         foreach (var hit in hits.Take(30)) known.Add(hit.Id);
                         progress.Searches++;
                         progress.SearchLimited |= hits.Count > 30;
-                        context.Add(new { more = hits.Count > 30, matches = hits.Take(30).Select(m =>
+                        context.Add(new { query = new { call.Text, call.Unread }, more = hits.Count > 30, matches = hits.Take(30).Select(m =>
                             new { m.Id, m.Subject, m.From, m.Date, m.Unread, m.Preview }) });
                     }
                 }
@@ -372,7 +405,7 @@ sealed partial class MailAutomation
                     string.Join("\n", sources.Select(mail => $"- {DisplaySubject(mail)}"));
                 var links = sources.Select(mail =>
                     new ActivityLink($"Open {DisplaySubject(mail)}", account.Id, mail.Id, "Inbox", mail.Subject)).ToArray();
-                var incomplete = findings.TrimEnd('.', '!').ToLowerInvariant() is "ready" or "done" or "ok" or "completed" or "success"
+                var incomplete = IsPlaceholder(findings)
                     || (progress.Messages.Count == 0 && progress.Searches == 0 && hook.Tools.Contains("search"));
                 var result = incomplete
                     ? $"The model supplied no verifiable mail findings.\nModel response: {findings}\n\nWhat to do\nCheck the Inbox manually. Open Automation and review the rule's search instructions."
@@ -425,6 +458,9 @@ sealed partial class MailAutomation
                 string.Join("\n", progress.Completed.Select(action => $"- {action}")),
                 links: [.. progress.Links], accounts: [account.Id]);
     }
+
+    static bool IsPlaceholder(string? text) => string.IsNullOrWhiteSpace(text) ||
+        text.Trim().TrimEnd('.', '!').ToLowerInvariant() is "ready" or "done" or "ok" or "completed" or "success";
 
     static string DisplaySubject(Mail? mail) =>
         string.IsNullOrWhiteSpace(mail?.Subject) ? "(no subject)" : mail.Subject;

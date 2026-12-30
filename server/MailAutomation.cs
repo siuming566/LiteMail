@@ -169,6 +169,7 @@ sealed partial class MailAutomation : BackgroundService
         Example for a daily briefing at 5pm:
         {"event":"schedule","cron":"0 17 * * *","scheduleLabel":"Every day at 5 PM","instruction":"Summarize the day's Inbox mail in AI Activities.","tools":["search","read","report"]}
         Use these exact field names and tool identifiers. A briefing without further details means an Inbox summary.
+        Always include search, read and report for scheduled Inbox summaries. Keep any reporting conditions explicit.
         beforeSend: check a single draft, only tool warn. Other events support flag, markRead, markUnread, move,
         createFolder and report (local AI Activities). For schedule also allow search and read scoped to the selected Inbox.
         Only request tools needed. For move and createFolder list exact authorized top-level folders in folders.
