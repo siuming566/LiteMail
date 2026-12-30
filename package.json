@@ -1,6 +1,6 @@
 {
   "name": "litemail",
-  "version": "0.6.0",
+  "version": "0.6.5",
   "scripts": {
     "test": "playwright test",
     "dev": "vite web",

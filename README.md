@@ -4,9 +4,9 @@ LiteMail is a free, open-source email client for Windows and the web. It brings 
 
 You can run AI models locally with Ollama or connect to a hosted provider. All standard email features work without an AI account.
 
-[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/LiteMail-0.6.0-win-x64.zip)
+[![Download LiteMail for Windows x64](docs/download-windows.svg)](https://github.com/siuming566/LiteMail/releases/download/v0.6.5/LiteMail-0.6.5-win-x64.zip)
 
-[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.6.0) · [Getting started](#getting-started) · [User guide](docs/guide.md) · [MIT license](LICENSE)
+[Release notes and checksums](https://github.com/siuming566/LiteMail/releases/tag/v0.6.5) · [Getting started](#getting-started) · [User guide](docs/guide.md) · [MIT license](LICENSE)
 
 ## Custom themes
 
@@ -71,7 +71,7 @@ When an event occurs, the selected model decides which approved actions to take.
 
 ### Windows
 
-[Download LiteMail for Windows x64](https://github.com/siuming566/LiteMail/releases/download/v0.6.0/LiteMail-0.6.0-win-x64.zip) and extract the entire ZIP to a writable folder. The portable application requires Microsoft Edge WebView2. The current release is unsigned.
+[Download LiteMail for Windows x64](https://github.com/siuming566/LiteMail/releases/download/v0.6.5/LiteMail-0.6.5-win-x64.zip) and extract the entire ZIP to a writable folder. The portable application requires Microsoft Edge WebView2. The current release is unsigned.
 
 Open `bin\LiteMail.exe` to connect a mailbox. To explore the interface first, run the following command in PowerShell from the extracted folder.
 
