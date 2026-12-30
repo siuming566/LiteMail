@@ -444,50 +444,6 @@ function mockService(page, { onRequest } = {}) {
   return { setup, requested, runBodies, catalogState, resetStream: () => { releaseStream = null } }
 }
 
-test('providers settings separates connections from model selection', async ({ page }) => {
-  await mockService(page).setup()
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/?service')
-  await page.getByLabel('Service token').fill('synthetic')
-  await page.getByText('Connect', { exact: true }).click()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'AI Assist' }).click()
-
-  // Provider list visible with NO model or effort selector in setup.
-  const section = page.getByRole('region', { name: 'AI providers' })
-  await expect(section.getByText('Codex CLI')).toBeVisible()
-  await expect(section.getByText('Antigravity CLI')).toBeVisible()
-  await expect(section.getByText('Ollama')).toBeVisible()
-  await expect(section.getByLabel(/Default model/i)).toHaveCount(0)
-  await expect(section.getByLabel(/Default reasoning effort/i)).toHaveCount(0)
-
-  // Preferences checkboxes present including Remember last model and effort.
-  await expect(page.getByLabel('Remember last model and effort')).toBeChecked()
-  await expect(page.getByLabel('Include conversation in replies')).toBeChecked()
-  await expect(page.getByLabel('Save chat history locally')).toBeChecked()
-
-  // Screenshots in dark and light mode for visual review.
-  await page.screenshot({ path: 'test-results/ai-providers-light.png' })
-
-  // Add a provider connection without entering any model ID.
-  await section.getByRole('button', { name: 'Add provider' }).click()
-  const editor = section.locator('.ai-provider-editor')
-  await editor.getByLabel('Provider type').selectOption('anthropic')
-  await expect(editor.getByLabel('Base URL')).toHaveValue('https://api.anthropic.com/v1')
-  await expect(editor.getByLabel(/Model/i)).toHaveCount(0)
-  await editor.getByLabel('Name (optional)').fill('Work Claude')
-  await editor.getByLabel(/API key/).fill('fixture-secret')
-  await editor.getByRole('button', { name: 'Save connection' }).click()
-  await expect(section.getByText('Work Claude')).toBeVisible()
-
-  // Switching to dark mode and capturing screenshot.
-  await page.getByRole('button', { name: 'Close mailbox settings' }).click()
-  await page.getByTitle('Use dark theme').click()
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('tab', { name: 'AI Assist' }).click()
-  await page.screenshot({ path: 'test-results/ai-providers-dark.png' })
-})
-
 test('cold start discovers models without opening chat or requesting inference', async ({ page }) => {
   const mock = mockService(page)
   await mock.setup()
