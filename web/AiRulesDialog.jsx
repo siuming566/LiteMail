@@ -239,8 +239,14 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
             : 'Save sends your instructions to the selected model for review.')}</div>
           <footer>
             {draft.id && <button disabled={!!busy} className="auto-delete" onClick={remove}>Delete</button>}
-            <button disabled={!!busy || !dirty} onClick={close}>Cancel</button>
-            <button disabled={!!busy || !dirty} className="primary" onClick={save}>Save</button>
+            {dirty ? (
+              <>
+                <button disabled={!!busy} onClick={close}>Cancel</button>
+                <button disabled={!!busy} className="primary" onClick={save}>Save</button>
+              </>
+            ) : (
+              <button disabled={!!busy} className="primary" onClick={close}>Close</button>
+            )}
           </footer>
         </div>
       </div>
