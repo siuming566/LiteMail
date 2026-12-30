@@ -315,6 +315,7 @@ Console.WriteLine("Microsoft PKCE, protected restart, token renewal, revocation 
         ("gemini-2.5-pro", "Gemini 2.5 Pro")
     ]);
     Check(grouped.Length == 3);
+    Check(grouped.All(entry => entry.AutomationEligible));
     var neon = grouped.Single(g => g.FamilyId == "gemini-4-neon");
     Check(neon.DisplayName == "Gemini 4 Neon");
     Check(neon.Efforts.SequenceEqual(["low", "medium", "high", "xhigh"]));

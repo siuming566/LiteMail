@@ -389,7 +389,7 @@ function mockService(page, { onRequest } = {}) {
         const assistant = {
           id: 'a2',
           role: 'assistant',
-          text: cancelled ? 'Stopped by user.' : 'Summarised the Q4 budget thread and prepared an unsent draft.',
+          text: cancelled ? 'Stopped by user.' : '### Budget\n\nSummarised the Q4 budget thread and prepared an unsent draft.\n\n- **Review** the draft.',
           timestamp: Date.now(),
           stopped: cancelled,
           statusNote: cancelled ? 'Stopped by user.' : null,
@@ -517,6 +517,9 @@ test('grouped model picker search, effort recall, recents, remember toggle and c
   await expect(panel).toBeHidden()
   await page.getByRole('button', { name: 'AI', exact: true }).click()
   await expect(page.getByText('Summarised the Q4 budget thread and prepared an unsent draft.')).toBeVisible()
+
+  await expect(panel.locator('.ai-msg-assistant h3')).toHaveText('Budget')
+  await expect(panel.locator('.ai-msg-assistant li strong')).toHaveText('Review')
 
   // Expand activity step.
   await page.getByRole('button', { name: /1 step/ }).click()

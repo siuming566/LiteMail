@@ -17,7 +17,7 @@ sealed partial class MailAutomation : BackgroundService
         string? Cron = null, string? ScheduleLabel = null, long? NextUtc = null);
     record Plan(string? Name, Hook[]? Hooks, string? Question);
     record Rule(string Id, string Name, string Text, string[] Accounts, string ConnectionId, string FamilyId,
-        string? Effort, string Timezone, bool Enabled, int Version, long ProviderVersion, Hook[] Hooks);
+        string? Effort, string Timezone, bool Enabled, int Version, long ProviderVersion, Hook[] Hooks, string? AgyWireId = null);
     record ChangeRequest(string Id, int Version, bool Enabled);
     record Review(Rule Rule, long Expires);
     readonly ConcurrentDictionary<string, Review> reviews = new();
@@ -87,7 +87,9 @@ sealed partial class MailAutomation : BackgroundService
 
     AiProviders.ResolvedRequest Resolve(Rule rule)
     {
-        var (model, error) = providers.ResolveSelection(rule.ConnectionId, rule.FamilyId, rule.Effort, null,
+        // On startup a scheduled rule can run before the CLI effort catalog has loaded.
+        var wire = rule.ProviderVersion == 0 ? null : rule.AgyWireId;
+        var (model, error) = providers.ResolveSelection(rule.ConnectionId, wire ?? rule.FamilyId, wire == null ? rule.Effort : null, null,
             "automation", rule.ProviderVersion == 0 ? null : rule.ProviderVersion);
         return model ?? throw new InvalidOperationException(error ?? "Choose an available model.");
     }
@@ -235,6 +237,7 @@ sealed partial class MailAutomation : BackgroundService
                     return Error("Choose a folder other than Trash, Spam, Junk or Drafts.");
             var name = string.IsNullOrWhiteSpace(draft.Name) ? plan.Name : draft.Name;
             var rule = draft with { Name = string.IsNullOrWhiteSpace(name) ? "New rule set" : name.Trim(),
+                AgyWireId = model.Kind == "agy" ? model.WireModelId : null,
                 Hooks = hooks, ProviderVersion = model.ConnectionRevision, Id = draft.Version == 0 ? Id() : draft.Id };
             var preview = rule with { Hooks = hooks.Select(h => h.Event == "schedule"
                 ? h with { NextUtc = Next(rule, h) } : h).ToArray() };

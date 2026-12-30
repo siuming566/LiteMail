@@ -1,5 +1,4 @@
-import { Marked } from 'marked'
-import DOMPurify from 'dompurify'
+import AiMarkdown from './AiMarkdown'
 import { applyTheme, useTheme } from './useTheme.js'
 import React, {
   Suspense,
@@ -82,25 +81,6 @@ const time = (date) =>
 const recipient = (m) => ['Sent', 'Drafts'].includes(m.folder)
 const sender = (m) => (recipient(m) ? m.to || 'No recipient' : m.name)
 const title = (m) => m.subject || '(No subject)'
-const activityMarkdown = new Marked({
-  breaks: true,
-  renderer: { html: () => '', image: () => '' },
-})
-
-function ActivityMarkdown({ text }) {
-  const html = useMemo(() => DOMPurify.sanitize(activityMarkdown.parse(text), {
-    ALLOWED_TAGS: [
-      'p', 'br', 'hr', 'strong', 'em', 'del', 'blockquote', 'pre', 'code',
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li',
-      'table', 'thead', 'tbody', 'tr', 'th', 'td',
-    ],
-    ALLOWED_ATTR: [],
-    ALLOW_DATA_ATTR: false,
-    ALLOW_ARIA_ATTR: false,
-  }), [text])
-  return <div className="activity-markdown" dangerouslySetInnerHTML={{ __html: html }} />
-}
-
 function ActivityReport({ body = '', hasLinks }) {
   const lines = body.replaceAll('\r\n', '\n').split('\n')
   const details = []
@@ -137,7 +117,7 @@ function ActivityReport({ body = '', hasLinks }) {
       {sections.map(({ title, lines }, index) => {
         const text = lines.join('\n').trim()
         if (!text || (hasLinks && title.startsWith('Inbox references'))) return null
-        if (title === 'Findings') return <ActivityMarkdown key={index} text={text} />
+        if (title === 'Findings') return <AiMarkdown key={index} text={text} />
         const items = text.split('\n').filter(item => item.trim())
         return (
           <div key={index} className={title === 'What to do' ? 'activity-next' : undefined}>

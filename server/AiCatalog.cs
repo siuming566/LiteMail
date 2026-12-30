@@ -238,9 +238,7 @@ sealed partial class AiProviders
                 Note: availability == "unlisted"
                     ? "Manually added model ID (not listed by provider refresh)."
                     : "Manually added model ID (availability unverified).",
-                AutomationEligible: conn.Kind is "compatible" or "anthropic" or "ollama",
-                AutomationNote: conn.Kind is "compatible" or "anthropic" or "ollama"
-                    ? null : "CLI providers are unavailable for unattended automation."));
+                AutomationEligible: conn.Kind is "compatible" or "anthropic" or "ollama" or "agy"));
         }
         return merged.ToArray();
     }
@@ -302,8 +300,7 @@ sealed partial class AiProviders
                 ComposerEligible: true,
                 Availability: "available",
                 Source: "discovered",
-                AutomationEligible: false,
-                AutomationNote: "CLI providers are unavailable for unattended automation."));
+                AutomationEligible: true));
         }
 
         foreach (var (id, rawName) in ungrouped)
@@ -320,8 +317,7 @@ sealed partial class AiProviders
                 ComposerEligible: true,
                 Availability: "available",
                 Source: "discovered",
-                AutomationEligible: false,
-                AutomationNote: "CLI providers are unavailable for unattended automation."));
+                AutomationEligible: true));
         }
         return entries.ToArray();
     }
@@ -467,6 +463,7 @@ sealed partial class AiProviders
                 Availability: "unknown",
                 Source: "alias",
                 IsAlias: true,
+                AutomationEligible: true,
                 Note: "Claude Code alias; entitlement depends on the server's CLI login.")).ToArray();
             return new ConnectionCatalog(conn.Id, conn.Revision, "detected",
                 "Claude Code CLI detected. Sign-in and alias availability are not verified until used.",
@@ -880,8 +877,8 @@ sealed partial class AiProviders
                 conn.Name + " · Local CLI", "default", "default", UsesActionProtocol: true, CustomCommand: cmd), null);
         }
 
-        if (surface == "automation" && conn.Kind is not ("compatible" or "anthropic" or "ollama" or "codex"))
-            return (null, "This provider is unavailable for unattended automation. Choose Codex CLI or an API provider.");
+        if (surface == "automation" && conn.Kind is ("agy" or "claude") && Executable(conn.Kind) == null)
+            return (null, "The selected CLI is unavailable on the mail server.");
 
         var requestedFamily = string.IsNullOrWhiteSpace(familyId) ? legacyModel : familyId;
         if (conn.Kind == "codex")

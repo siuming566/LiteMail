@@ -1,3 +1,4 @@
+import AiMarkdown from './AiMarkdown'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Sparkle,
@@ -289,7 +290,11 @@ export default function AiChat({
             {msg.role === 'assistant' && msg.activity?.length > 0 && (
               <AiActivity steps={msg.activity} />
             )}
-            <div className="ai-msg-text">{msg.text}</div>
+            {msg.role === 'assistant' ? (
+              <AiMarkdown text={msg.text || ''} />
+            ) : (
+              <div className="ai-msg-text">{msg.text}</div>
+            )}
             {msg.role === 'assistant' && msg.activity?.filter(step => step.ok && step.proposal).map(step => (
               <AutomationAction key={step.id} proposal={step.proposal}
                 service={service} onUiAction={onUiAction} />

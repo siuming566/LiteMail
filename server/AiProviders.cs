@@ -810,7 +810,7 @@ sealed partial class AiProviders
     internal async Task<StructuredResult> CompleteStructuredAsync(
         ResolvedRequest resolved, string systemPrompt, string userPrompt, CancellationToken ct)
     {
-        if (resolved.Kind is not ("compatible" or "ollama" or "anthropic" or "codex"))
+        if (resolved.Kind is not ("compatible" or "ollama" or "anthropic" or "codex" or "agy" or "claude"))
             return new(null, null, "This provider is unavailable for unattended automation.");
         if (!VerifyRevisionUnchanged(resolved, out var revError))
             return new(null, null, revError);
@@ -819,6 +819,16 @@ sealed partial class AiProviders
         timeout.CancelAfter(TimeSpan.FromSeconds(AutomationConstants.InferenceTimeoutSeconds));
         try
         {
+            if (resolved.Kind is "agy" or "claude")
+            {
+                try
+                {
+                    var output = await RunProvider(resolved.Kind, resolved.WireModelId, resolved.ConnectionName,
+                        systemPrompt + "\nReturn only the requested JSON.\n" + userPrompt, timeout.Token);
+                    return new(output, null, null);
+                }
+                catch (Exception ex) when (CliFailure(ex)) { return new(null, null, CliHelp(resolved.Kind)); }
+            }
             if (resolved.Kind == "codex")
             {
                 var (reply, cliUsage, error) = await AiAssist.RunAgentAsync(
