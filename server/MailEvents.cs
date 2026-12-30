@@ -6,7 +6,8 @@ sealed partial class MailAutomation
     record Job(string Key, string Id, int Version, int Hook, string Account, string? Message);
     record Draft(string Account, string Subject, string Body, string To, string Cc, string[] Files);
     record Advice(string? Warning);
-    record Tool(string ToolName, string? Id, string? Folder, string? Text, string? Subject, bool? Unread);
+    record Tool(string ToolName, string? Id, string? Folder, string? Text, string? Subject, bool? Unread,
+        bool ScheduledDayOnly = false);
     record Decision(Tool[] Calls, string? UnmetCondition = null);
     sealed class EventProgress
     {
@@ -242,7 +243,16 @@ sealed partial class MailAutomation
         Check dates against now. Use only approved tools. Follow correction if supplied. When lookupsRemaining
         is zero, finish from the available evidence and explain any gaps. No proposed action has executed yet.
         Request lookup tools alone, then decide using their results. Up to three lookup rounds. Search covers recent
-        cached Inbox matches. Mention limited coverage for incomplete results. Do not claim actions you cannot perform.
+        cached Inbox matches. Do not claim actions you cannot perform.
+        For Inbox summaries, unless instructed otherwise, start with one short takeaway about the mail.
+        Then use only relevant headings on separate lines: Needs attention, Upcoming dates, Updates.
+        Under each use "- " bullets, one per topic. Group related threads, keep each point short and
+        mention a representative exact subject for linking. Include explicit requests and deadlines only.
+        Distinguish planned dates from commitments. Never infer an old issue is still open.
+        For a daily summary set scheduledDayOnly:true on every search. This scopes results to scheduledDay
+        in the rule's timezone. Summarize only that date, even
+        on late runs. Ignore unrelated quoted history. If empty, say no cached Inbox mail matched.
+        LiteMail displays search limits separately. Avoid tool narration and duplicate subject lists.
         """;
 
     async Task<object> ReadMail(Mail m, CancellationToken ct) => new
@@ -280,6 +290,11 @@ sealed partial class MailAutomation
         var searchRequired = hook.Event == "schedule" && hook.Tools.Contains("search");
         var briefing = searchRequired && hook.Tools.Contains("report") &&
             hook.Tools.All(tool => tool is "search" or "read" or "report");
+        var zone = AutomationSchedule.ResolveTimeZone(rule.Timezone);
+        var daily = briefing && hook.Instruction.Trim() == "Summarize the day's Inbox mail in AI Activities.";
+        DateTime? scheduledDay = searchRequired && long.TryParse(job.Key[(job.Key.LastIndexOf(':') + 1)..], out var due)
+            ? TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(due), zone).Date : null;
+        long Midnight(DateTime day) => new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(day, zone)).ToUnixTimeMilliseconds();
         while (Current(rule))
         {
             progress.Step = "Get an action plan from the automation model";
@@ -287,7 +302,7 @@ sealed partial class MailAutomation
             var decision = await Ask<Decision>(model, EventPrompt, new
             {
                 hook, account.Email, context, folders = store.Folders(job.Account),
-                now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, AutomationSchedule.ResolveTimeZone(rule.Timezone)),
+                now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone), scheduledDay = scheduledDay?.ToString("yyyy-MM-dd"),
                 correction, lookupsRemaining = maxLookups - lookupRounds
             }, ct);
             if (decision.Calls is not { Length: <= 25 } calls || calls.Any(t => t == null || !hook.Tools.Contains(t.ToolName)))
@@ -334,14 +349,17 @@ sealed partial class MailAutomation
                     if (call.ToolName == "read") context.Add(await ReadMail(Inbox(call.Id), ct));
                     else
                     {
+                        var day = daily || call.ScheduledDayOnly ? scheduledDay : null;
                         var hits = store.Query("""
                             SELECT summary,substr(search.body,1,300) FROM messages
                             LEFT JOIN search ON search.rowid=messages.rowid
                             WHERE account=@0 AND folder='Inbox' AND (@1 IS NULL OR unread=@1)
                             AND (@2='' OR instr(lower(coalesce(search.headers,'') || ' ' || coalesce(search.body,'')),lower(@2))>0)
+                            AND (@3 IS NULL OR (stamp>=@3 AND stamp<@4))
                             ORDER BY stamp DESC LIMIT 31
                             """, r => Mail.Parse(r.GetString(0)) with { Preview = r.IsDBNull(1) ? "" : r.GetString(1) },
-                            job.Account, call.Unread, call.Text ?? "");
+                            job.Account, call.Unread, call.Text ?? "",
+                            day.HasValue ? Midnight(day.Value) : null, day.HasValue ? Midnight(day.Value.AddDays(1)) : null);
                         foreach (var hit in hits.Take(30)) known.Add(hit.Id);
                         progress.Searches++;
                         progress.SearchLimited |= hits.Count > 30;

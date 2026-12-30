@@ -80,12 +80,17 @@ const time = (date) =>
 const recipient = (m) => ['Sent', 'Drafts'].includes(m.folder)
 const sender = (m) => (recipient(m) ? m.to || 'No recipient' : m.name)
 const title = (m) => m.subject || '(No subject)'
-function ActivityReport({ body = '' }) {
+function ActivityReport({ body = '', hasLinks }) {
   const lines = body.replaceAll('\r\n', '\n').split('\n')
   const details = []
   const sections = []
   let current
+  let limited = false
   for (const line of lines) {
+    if (!current?.title && line === 'At least one search returned only its first 30 matches.') {
+      limited = true
+      continue
+    }
     if (!current && line === 'This run started late.') {
       details.push(['Timing', 'Started late'])
       continue
@@ -95,7 +100,7 @@ function ActivityReport({ body = '' }) {
       details.push([field[1], field[2]])
       continue
     }
-    const heading = line.match(/^(Findings|What to do|Completed actions|Inbox references \(up to 5\))$/)
+    const heading = line.match(/^(Findings|What to do|Completed actions|Inbox references \(up to 5\)|Needs attention|Upcoming dates|Updates):?$/)
     if (heading || (!current && line.trim())) {
       current = { title: heading?.[1] || '', lines: [] }
       sections.push(current)
@@ -106,20 +111,25 @@ function ActivityReport({ body = '' }) {
     <div className="activity-report">
       {sections.map(({ title, lines }, index) => {
         const text = lines.join('\n').trim()
-        const items = text.split('\n')
+        if (!text || (hasLinks && title.startsWith('Inbox references'))) return null
+        const items = text.split('\n').filter(item => item.trim())
         return (
           <div key={index} className={title === 'What to do' ? 'activity-next' : undefined}>
-            <h3>{title || (text.startsWith('Error: ') ? 'What went wrong' : 'Summary')}</h3>
+            <h3>{title === 'Findings' ? 'At a glance' : title || (text.startsWith('Error: ') ? 'What went wrong' : 'Summary')}</h3>
             {items.every(item => item.startsWith('- ')) ? (
               <ul>{items.map((item, i) => <li key={i}>{item.slice(2)}</li>)}</ul>
             ) : <p className="activity-body-text">{text}</p>}
           </div>
         )
       })}
+      {limited && <small>Partial results · At least one search showed only the 30 most recent matches.</small>}
       {details.length > 0 && (
-        <dl>{details.map(([label, value], index) => (
-          <div key={index}><dt>{label}</dt><dd>{value}</dd></div>
-        ))}</dl>
+        <details open={details.some(([label]) => label === 'Failed step')}>
+          <summary>Run details</summary>
+          <dl>{details.map(([label, value], index) => (
+            <div key={index}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}</dl>
+        </details>
       )}
     </div>
   )
@@ -1419,7 +1429,7 @@ function App({ initial, service, records = [], test }) {
                     </small>
                   </div>
                   <div className={'body ' + (readerDark ? 'dark-paper' : 'light-paper')}>
-                    <ActivityReport body={m.body} />
+                    <ActivityReport key={m.id} body={m.body} hasLinks={m.links?.length > 0} />
                     {m.links?.length > 0 && (
                       <div className="activity-links">
                         {m.links.map((link, idx) => (

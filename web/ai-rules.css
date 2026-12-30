@@ -71,8 +71,11 @@
   overflow-wrap: anywhere;
   line-height: 1.55;
   padding: 0.5rem;
-  max-width: 84ch;
+  max-width: 100ch;
 }
+.activity-report summary { cursor: pointer; }
+.activity-report li + li { margin-top: 0.45em; }
+.activity-report small { border-inline-start: 3px solid var(--blue); padding-inline-start: 0.7em; }
 .activity-report h3 {
   font-size: 1.05em;
   margin: 0 0 0.35rem;
