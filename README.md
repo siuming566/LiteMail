@@ -12,7 +12,7 @@ You can run AI models locally with Ollama or connect to a hosted provider. All s
 
 Open **Settings → Appearance** to import a CSS file or a theme ZIP. Import the ZIP directly, with no extraction. Use the top-right theme button to cycle through Light, Dark, and your imported themes. LiteMail remembers your selection locally.
 
-Choose a sample below. Each screenshot shows LiteMail with fictional mail.
+Select a screenshot to see LiteMail with sample mail at full size. Frozen, Demon Slayer, and Midgar let folders scroll over the sidebar artwork. Midgar also adds a softly shaded cityscape to the reading pane. To update an installed theme, import the latest ZIP with the same filename.
 
 | Light themes | Dark themes |
 | --- | --- |
