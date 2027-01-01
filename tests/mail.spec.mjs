@@ -295,7 +295,7 @@ test('empty folder message is centered in the available list area', async ({
   }
   await page.screenshot({ path: 'test-results/empty-folder.png' })
 })
-test('dark surfaces persist and visible messages are read after a delay', async ({
+test('dark surfaces persist and visible messages are marked read', async ({
   page,
 }) => {
   await page.getByTitle('Use dark theme').click()
@@ -308,13 +308,11 @@ test('dark surfaces persist and visible messages are read after a delay', async 
     )
   expect(new Set(surfaces).size).toBe(4)
   const dots = page.locator('.row .dot')
+  await expect(page.locator('.row.selected .dot')).toHaveCount(0)
   const before = await dots.count()
-  await page.waitForTimeout(1000)
-  await expect(dots).toHaveCount(before)
-  await expect(dots).toHaveCount(before - 1, { timeout: 4000 })
   await page.locator('.row.selected').click({ button: 'right' })
   await page.getByText('Mark as unread', { exact: true }).click()
-  await expect(dots).toHaveCount(before)
+  await expect(dots).toHaveCount(before + 1)
   await page.reload()
   await expect(dots).toHaveCount(before)
 })

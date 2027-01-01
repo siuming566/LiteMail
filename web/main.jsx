@@ -669,7 +669,7 @@ function App({ initial, service, records = [], test }) {
         : 'Draft saved locally',
     )
   }
-  // Count only time when the loaded message is actually visible in the reader.
+  // Mark a loaded message as read when its reader is visible.
   useEffect(() => {
     if (
       activityView ||
@@ -679,24 +679,24 @@ function App({ initial, service, records = [], test }) {
       keepUnread.current === current.id
     )
       return
-    let timer
-    function schedule() {
-      clearTimeout(timer)
+    let marked = false
+    function markVisible() {
+      if (marked) return
       const reader = document.querySelector('article')
       if (
         document.visibilityState !== 'visible' ||
         !reader?.getClientRects().length
       )
         return
-      timer = setTimeout(() => patch(current, { unread: false }), 2000)
+      marked = true
+      patch(current, { unread: false })
     }
-    schedule()
-    document.addEventListener('visibilitychange', schedule)
-    window.addEventListener('resize', schedule)
+    markVisible()
+    document.addEventListener('visibilitychange', markVisible)
+    window.addEventListener('resize', markVisible)
     return () => {
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', schedule)
-      window.removeEventListener('resize', schedule)
+      document.removeEventListener('visibilitychange', markVisible)
+      window.removeEventListener('resize', markVisible)
     }
   }, [activityView, current?.id, current?.unread, current?.folder, ready, pane])
   const read = () => {
