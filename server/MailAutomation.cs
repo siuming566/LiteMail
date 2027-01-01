@@ -17,7 +17,7 @@ sealed partial class MailAutomation : BackgroundService
         string? Cron = null, string? ScheduleLabel = null, long? NextUtc = null);
     record Plan(string? Name, Hook[]? Hooks, string? Question);
     record Rule(string Id, string Name, string Text, string[] Accounts, string ConnectionId, string FamilyId,
-        string? Effort, string Timezone, bool Enabled, int Version, long ProviderVersion, Hook[] Hooks, string? AgyWireId = null);
+        string? Effort, string Timezone, bool Enabled, int Version, long ProviderVersion, Hook[] Hooks, string? AgyWireId = null, bool SkipReport = false);
     record ChangeRequest(string Id, int Version, bool Enabled);
     record Review(Rule Rule, long Expires);
     readonly ConcurrentDictionary<string, Review> reviews = new();

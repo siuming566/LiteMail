@@ -62,6 +62,7 @@ function Review({ rule, accounts, model, back, confirm, busy, error }) {
           </div>
         </section>
       })}
+      {rule.skipReport && <p>Only warnings and errors will appear in AI Activities for this rule.</p>}
       <p className="auto-note">{model}{rule.effort && rule.effort !== 'default' ? ' (' + formatEffort(rule.effort) + ')' : ''} will be used for this task.</p>
       {error && <p role="alert">{error}</p>}
       <footer>
@@ -80,7 +81,7 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
   const [original, setOriginal] = useState(draft)
   const dirty = ['name', 'text', 'connectionId', 'familyId', 'effort'].some(
     key => (draft[key] ?? '') !== (original[key] ?? ''),
-  ) || draft.accounts.length !== original.accounts.length ||
+  ) || !!draft.skipReport !== !!original.skipReport || draft.accounts.length !== original.accounts.length ||
     draft.accounts.some(id => !original.accounts.includes(id))
   const [busy, setBusy] = useState('Loading…')
   const [error, setError] = useState('')
@@ -226,13 +227,20 @@ export default function AiRulesDialog({ service, accounts, onClose, onManageProv
             <textarea aria-label="Instructions" disabled={!!busy} maxLength={12000} value={draft.text}
               placeholder="Describe what you want to happen when mail arrives, on a schedule or before sending."
               onChange={e => edit({ text: e.target.value })} />
-            <AiModelPicker surface="automation" label="Automation model" catalog={catalog} loading={loading}
-              disabled={!!busy} resolved={resolved} recents={preferences.recents}
-              effortByModel={preferences.effortByModel}
-              onSelect={({ connectionId, familyId, effort }) => edit({ connectionId, familyId, effort })}
-              onEffortChange={effort => edit({ effort })}
-              onRetry={refreshAll} onAddManualModel={addManualModel}
-              onManageProviders={() => { if (canLeave()) onManageProviders() }} />
+            <div className="auto-options">
+              <label title="Skip routine reports but keep warnings and errors in AI Activities">
+                <input type="checkbox" disabled={!!busy} checked={!!draft.skipReport}
+                  onChange={e => edit({ skipReport: e.target.checked })} />
+                Skip report
+              </label>
+              <AiModelPicker surface="automation" label="Automation model" catalog={catalog} loading={loading}
+                disabled={!!busy} resolved={resolved} recents={preferences.recents}
+                effortByModel={preferences.effortByModel}
+                onSelect={({ connectionId, familyId, effort }) => edit({ connectionId, familyId, effort })}
+                onEffortChange={effort => edit({ effort })}
+                onRetry={refreshAll} onAddManualModel={addManualModel}
+                onManageProviders={() => { if (canLeave()) onManageProviders() }} />
+            </div>
           </div>
           <div className="auto-note" role="status">{busy || error || (draft.id && !draft.hooks?.length
             ? <button disabled={!!busy} onClick={save}>Review previous instructions</button>

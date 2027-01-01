@@ -365,8 +365,10 @@ try {
       const result = db.prepare('SELECT kind,body FROM ai_activity WHERE report_key LIKE ?')
       const key = '%:schedule:' + due + ':%'
       const deadline = Date.now() + 5000
-      while (!result.get(key) && Date.now() < deadline)
+      const done = db.prepare("SELECT 1 FROM mail_events WHERE key LIKE ? AND state='done'")
+      while (!done.get('%:schedule:' + due) && Date.now() < deadline)
         await new Promise(resolve => setTimeout(resolve, 50))
+      assert.ok(done.get('%:schedule:' + due))
       assert.equal(requests, expectedCalls)
       return result.get(key)
     }
@@ -385,10 +387,21 @@ try {
       { calls: [{ toolName: 'report', text: '## Purchases\n\n- **Receipt** #9912' }] },
     ], 2)
     assert.match(filtered.body, /Distinct messages considered: 1[\s\S]*## Purchases\n\n- \*\*Receipt\*\*/)
+    respond({ name: 'My rules', hooks: [schedule] })
+    const quiet = await post('review', { ...rule, version: paused.version + 1, skipReport: true })
+    await post('confirm/' + quiet.token, {})
+    const total = db.prepare('SELECT count(*) AS n FROM ai_activity')
+    const before = total.get().n
+    const skipped = await runBriefing([
+      { calls: [{ toolName: 'search' }] },
+      { calls: [{ toolName: 'report', text: 'Routine report to skip.' }] },
+    ], 2)
+    assert.equal(skipped, undefined)
+    assert.equal(total.get().n, before)
     const stalled = await runBriefing([], 3)
     assert.equal(stalled.kind, 'warning')
     assert.match(stalled.body, /two corrections/)
-    assert.equal((await post('delete', { ...paused, version: paused.version + 1 })).length, 1)
+    assert.equal((await post('delete', { ...paused, version: paused.version + 2 })).length, 1)
   } finally { db.close() }
   failMode = '500'
   await post('review', draft, 400)

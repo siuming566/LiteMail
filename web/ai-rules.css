@@ -130,7 +130,9 @@
 .auto-text { flex: 1; padding: .75em; border: 1px solid var(--line); border-radius: 6px; }
 .auto-text:focus-within { border-color: var(--blue); }
 .auto-text textarea { flex: 1; min-height: 0; background: transparent; color: inherit; font: inherit; line-height: 1.6; border: 0; outline: none; resize: none; }
-.auto-text .ai-picker-wrap { align-self: end; max-width: 100%; flex: none; }
+.auto-options { display: flex; align-items: center; flex-wrap: wrap; gap: .5em; }
+.auto-options label { display: flex; align-items: center; gap: .45em; }
+.auto-options .ai-picker-wrap { margin-inline-start: auto; max-width: 100%; flex: none; }
 .auto-note, .auto-review small { font-size: .9em; color: light-dark(#52657a,#b4c3d4); }
 .ai-rules-dialog footer { display: flex; gap: 1em; justify-content: flex-end; }
 .ai-rules-dialog footer button { padding: .5em 1.1em; }

@@ -326,7 +326,7 @@ sealed partial class MailAutomation
             }
             if (calls.Length == 0)
             {
-                if (job.Message == null)
+                if (!rule.SkipReport && job.Message == null)
                     history.PublishActivity(job.Key, "summary", rule.Name,
                         $"{EventContext(job, account.Email)}\n{progress.Coverage}\n\n" +
                         $"Task: {hook.Instruction}\n" + (briefing ? $"Reporting condition unmet: {decision.UnmetCondition}" : known.Count > 0
@@ -426,6 +426,7 @@ sealed partial class MailAutomation
                     new ActivityLink($"Open {DisplaySubject(mail)}", account.Id, mail.Id, "Inbox", mail.Subject)).ToArray();
                 var incomplete = IsPlaceholder(findings)
                     || (progress.Messages.Count == 0 && progress.Searches == 0 && hook.Tools.Contains("search"));
+                if (rule.SkipReport && !incomplete) continue;
                 var result = incomplete
                     ? $"The model supplied no verifiable mail findings.\nModel response: {findings}\n\nWhat to do\nCheck the Inbox manually. Open Automation and review the rule's search instructions."
                     : $"Findings\n{findings}{sourceList}";
@@ -471,7 +472,7 @@ sealed partial class MailAutomation
                 if (!progress.Links.Contains(link)) progress.Links.Add(link);
             }
         }
-        if (mailboxActions > 0)
+        if (!rule.SkipReport && mailboxActions > 0)
             history.PublishActivity(job.Key, "summary", rule.Name,
                 $"{eventContext}\n{progress.Coverage}\n\nCompleted actions\n" +
                 string.Join("\n", progress.Completed.Select(action => $"- {action}")),
