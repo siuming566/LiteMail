@@ -374,10 +374,37 @@ function App({ initial, service, records = [], test }) {
       : account === -1 && folder === 'Inbox'
         ? 'All inboxes'
         : folder
-  const allFolders = (i) => [
-    ...folders,
-    ...(service ? remote.records[i]?.folders || [] : data.custom[i]),
-  ]
+  const [folderOrders, setFolderOrders] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('folderOrders')) || {}
+    } catch {
+      return {}
+    }
+  })
+  const orderKey = (i) => (service ? accountId(i) : 'demo:' + accounts[i])
+  function customFolders(i) {
+    const names = service ? remote.records[i]?.folders || [] : data.custom[i]
+    const saved = folderOrders[orderKey(i)]
+    const ranks = new Map(Array.isArray(saved) ? saved.map((f, n) => [f, n]) : [])
+    return [...names].sort((a, b) =>
+      (ranks.get(a) ?? ranks.size) - (ranks.get(b) ?? ranks.size) ||
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
+    )
+  }
+  const folderLists = new Map()
+  function allFolders(i) {
+    if (!folderLists.has(i)) folderLists.set(i, [...folders, ...customFolders(i)])
+    return folderLists.get(i)
+  }
+  function saveOrder(i, names) {
+    const next = { ...folderOrders, [orderKey(i)]: names }
+    setFolderOrders(next)
+    try {
+      localStorage.setItem('folderOrders', JSON.stringify(next))
+    } catch {
+      flash('Folder order changed for this session only')
+    }
+  }
   function flash(text) {
     notify(text)
     clearTimeout(timer.current)
@@ -776,8 +803,28 @@ function App({ initial, service, records = [], test }) {
     const i = context.account
     const custom = context.custom
     if (custom) {
+      const names = customFolders(i)
+      const index = names.indexOf(custom)
+      function reposition(to) {
+        if (index < 0 || to < 0 || to >= names.length || to === index) return
+        return () => {
+          names.splice(index, 1)
+          names.splice(to, 0, custom)
+          saveOrder(i, names)
+        }
+      }
+      const ordering = [
+        ['Move to top', reposition(0)],
+        ['Move up', reposition(index - 1)],
+        ['Move down', reposition(index + 1)],
+        ['Move to bottom', reposition(names.length - 1)],
+        ['Sort folders A–Z', () => saveOrder(i, null)],
+      ]
+      if (!service)
+        return [['Open folder', () => go(i, custom)], ...ordering]
       const request = { account: accountId(i), folder: custom }
       return [
+        ...ordering,
         [
           'Rename folder',
           () => {
@@ -867,14 +914,121 @@ function App({ initial, service, records = [], test }) {
         ]),
     ]
   }
+  const accountOrderKey = service ? 'accountOrder' : 'demoAccountOrder'
+  const [accountOrder, setAccountOrder] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(accountOrderKey))
+      return Array.isArray(saved) ? saved : []
+    } catch {
+      return []
+    }
+  })
+  const accountRanks = new Map(accountOrder.map((id, rank) => [id, rank]))
+  const rank = (i) => accountRanks.get(orderKey(i)) ?? accountRanks.size
+  const sidebarAccounts = accounts.map((_, i) => i).sort((a, b) => rank(a) - rank(b))
+  function saveAccountOrder(ids) {
+    setAccountOrder(ids)
+    try {
+      localStorage.setItem(accountOrderKey, JSON.stringify(ids))
+    } catch {
+      flash('Account order changed for this session only')
+    }
+  }
+  const sidebarDrag = useRef(null)
+  function dragProps(key, name, getItems, save) {
+    return {
+      draggable: true,
+      onDragStart(e) {
+        sidebarDrag.current = { key, name }
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('application/x-litemail-sidebar', 'move')
+      },
+      onDragOver(e) {
+        const source = sidebarDrag.current
+        if (source?.key !== key || source.name === name) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        const row = e.currentTarget
+        const { top, height } = row.getBoundingClientRect()
+        row.dataset.insert = e.clientY < top + height / 2 ? 'before' : 'after'
+      },
+      onDragLeave(e) {
+        if (!e.currentTarget.contains(e.relatedTarget))
+          delete e.currentTarget.dataset.insert
+      },
+      onDrop(e) {
+        const source = sidebarDrag.current
+        const { insert } = e.currentTarget.dataset
+        delete e.currentTarget.dataset.insert
+        if (!insert || source?.key !== key || source.name === name) return
+        e.preventDefault()
+        const names = getItems()
+        const from = names.indexOf(source.name)
+        if (from < 0) return
+        names.splice(from, 1)
+        names.splice(names.indexOf(name) + Number(insert === 'after'), 0, source.name)
+        save(names)
+      },
+      onDragEnd() {
+        sidebarDrag.current = null
+      },
+    }
+  }
+  const [mailDrag, setMailDrag] = useState(null)
+  function startMailDrag(e, row) {
+    const rows = selected.includes(row.id)
+      ? visible.filter((item) => selected.includes(item.id))
+      : [row]
+    if (rows.some((item) => item.account !== row.account || item.folder === 'Drafts')) {
+      e.preventDefault()
+      flash('Select messages from one account, excluding drafts')
+      return
+    }
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('application/x-litemail-messages', 'move')
+    setMailDrag({ key: orderKey(row.account), rows })
+  }
+  function mailDropProps(i, folder) {
+    if (
+      i < 0 || orderKey(i) !== mailDrag.key ||
+      ['Sent', 'Drafts'].includes(folder) ||
+      mailDrag.rows.every((row) => row.folder === folder)
+    ) return {}
+    return {
+      onDragOver(e) {
+        if (!e.dataTransfer.types.includes('application/x-litemail-messages')) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        e.currentTarget.dataset.mailDrop = 'true'
+      },
+      onDragLeave(e) {
+        if (!e.currentTarget.contains(e.relatedTarget))
+          delete e.currentTarget.dataset.mailDrop
+      },
+      onDrop(e) {
+        if (!e.dataTransfer.types.includes('application/x-litemail-messages')) return
+        e.preventDefault()
+        delete e.currentTarget.dataset.mailDrop
+        setMailDrag(null)
+        for (const row of mailDrag.rows) {
+          if (row.folder !== folder) patch(row, { folder })
+        }
+        setSelected([])
+        if (!service) flash('Moved to ' + folder)
+        view('list')
+      },
+    }
+  }
   function nav(i, f) {
     const Icon = Object.hasOwn(icons, f) ? icons[f] : Folder
+    const custom = i >= 0 && !Object.hasOwn(icons, f)
     return (
       <button
         key={f}
-        onContextMenu={(e) =>
-          contextAt(e, null, i, service && !Object.hasOwn(icons, f) && f)
-        }
+        {...(mailDrag
+          ? mailDropProps(i, f)
+          : custom && dragProps(orderKey(i), f, () => customFolders(i), (names) => saveOrder(i, names)))}
+        onContextMenu={(e) => contextAt(e, null, i, custom && f)}
         className={
           !activityView && !q && account === i && folder === f ? 'selected' : ''
         }
@@ -1157,21 +1311,22 @@ function App({ initial, service, records = [], test }) {
                   )}
                 </>
               )}
-              {accounts.map((a, i) => (
+              {sidebarAccounts.map((i) => (
                 <div
                   className="account"
                   data-accent={accountAccent(i)}
-                  key={service ? accountId(i) : a}
+                  key={orderKey(i)}
                   title={remote.records[i]?.status}
                   onContextMenu={(e) => contextAt(e, null, i)}
                 >
                   <button
                     className="section"
+                    {...dragProps(null, orderKey(i), () => sidebarAccounts.map(orderKey), saveAccountOrder)}
                     aria-expanded={!!expanded[i]}
                     onClick={() => expand({ ...expanded, [i]: !expanded[i] })}
                   >
                     {expanded[i] ? <ChevronDown /> : <ChevronRight />}
-                    <span>{a}</span>
+                    <span>{accounts[i]}</span>
                   </button>
                   {expanded[i] && (
                     <div className="sub">
@@ -1248,6 +1403,9 @@ function App({ initial, service, records = [], test }) {
                   {!collapsed.includes(label) &&
                     rows.map((row) => (
                       <button
+                        draggable={!activityView && row.folder !== 'Drafts'}
+                        onDragStart={(e) => startMailDrag(e, row)}
+                        onDragEnd={() => setMailDrag(null)}
                         onContextMenu={(e) => contextAt(e, row)}
                         className={
                           'row ' +

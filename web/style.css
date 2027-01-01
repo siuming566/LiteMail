@@ -318,6 +318,27 @@ aside button,
 .sub button {
   height: 2em;
 }
+.sub button[data-mail-drop] {
+  background: var(--select);
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.account button[draggable='true'] {
+  cursor: grab;
+  position: relative;
+}
+.account button[data-insert]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  background: var(--blue);
+  top: 0;
+}
+.account button[data-insert='after']::after {
+  top: auto;
+  bottom: 0;
+}
 .selected,
 .selected:hover {
   background: var(--select);
